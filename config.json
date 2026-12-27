@@ -1,0 +1,28 @@
+{
+  "adb": "C:\\Program Files\\Netease\\MuMuPlayerGlobal-12.0\\shell\\adb.exe",
+  "device": "127.0.0.1:16416",
+  "dry_run": false,
+  "features": {
+    "snowflakes": {
+      "enabled": true,
+      "interval": 0.2,
+      "threshold": 0.7,
+      "lead_y": 8,
+      "play_area": [
+        0.14,
+        0.82
+      ]
+    },
+    "freebies": {
+      "enabled": true,
+      "interval": 120,
+      "threshold": 0.8
+    },
+    "baubles": {
+      "enabled": true
+    },
+    "event": {
+      "enabled": true
+    }
+  }
+}
