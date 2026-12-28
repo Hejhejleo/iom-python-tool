@@ -1,0 +1,158 @@
+// Small helpers that every page uses.
+
+export const app = { state: null, pulse: null, lines: [], go: null, refresh: null };
+
+/** Makes an element. props: attributes, onclick and friends, or DOM properties such as checked. */
+export function h(tag, props, ...kids) {
+  const [name, ...classes] = tag.split('.');
+  const el = document.createElement(name);
+  if (classes.length) el.className = classes.join(' ');
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith('on')) el.addEventListener(key.slice(2), value);
+    else if (['checked', 'value', 'disabled', 'selected', 'open'].includes(key)) el[key] = value;
+    else if (key === 'class') el.className += ` ${value}`;
+    else el.setAttribute(key, value === true ? '' : value);
+  }
+  add(el, kids);
+  if (name === 'select' && props?.value !== undefined) el.value = props.value;
+  return el;
+}
+
+export function add(el, kids) {
+  for (const kid of [kids].flat(Infinity)) {
+    if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+  }
+  return el;
+}
+
+export const button = (text, onclick, kind = '', props = {}) =>
+  h('button', { type: 'button', class: `btn ${kind}`, onclick, ...props }, text);
+
+/** Asks the bot to do something. Throws an Error with a readable message. */
+export async function api(name, body = {}) {
+  let answer;
+  try {
+    answer = await fetch(`/api/${name}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error('The bot is not running any more. Start it again');
+  }
+  const data = await answer.json();
+  if (!answer.ok) throw new Error(data.error);
+  return data;
+}
+
+/** Runs something for a click. Shows what went wrong, returns undefined then. */
+export async function attempt(action, el) {
+  if (el) el.disabled = true;
+  try {
+    return await action();
+  } catch (error) {
+    toast(error.message, { error: true });
+    return undefined;
+  } finally {
+    if (el) el.disabled = false;
+  }
+}
+
+export function toast(text, { error = false, action = null, run = null } = {}) {
+  const el = h(`div.toast${error ? '.error' : ''}`, null, h('span', null, text));
+  if (action) el.append(h('button', { type: 'button', onclick: () => { el.remove(); run(); } }, action));
+  document.getElementById('toasts').append(el);
+  setTimeout(() => el.remove(), action || error ? 9000 : 3500);
+}
+
+/** Opens a dialog. fill(close) returns its content. Resolves with what close() was given. */
+export function dialog(fill, wide = false) {
+  return new Promise((resolve) => {
+    const el = h(`dialog${wide ? '.wide' : ''}`);
+    let result;
+    const close = (value) => { result = value; el.close(); };
+    add(el, fill(close));
+    el.addEventListener('close', () => { el.remove(); resolve(result); });
+    document.body.append(el);
+    el.showModal();
+  });
+}
+
+export const confirm = (title, text, yes, danger = false) => dialog((close) => h('div.stack', null,
+  h('h2', null, title), typeof text === 'string' ? h('p.soft', null, text) : text,
+  h('div.row', { style: 'justify-content: flex-end' }, button('Cancel', () => close(false)),
+    button(yes, () => close(true), danger ? 'stop' : 'main'))));
+
+// Macros in words
+
+export const list = (value) => (value === undefined || value === null ? [] : [value].flat());
+export const picture = (name) => app.state.pictures.find((p) => p.name === name);
+export const source = (p) => `/picture/${encodeURIComponent(p.name).replace('%2F', '/')}?v=${p.version}`;
+export const title = (name) => name.split('/').pop().replaceAll('_', ' ');
+
+/** Does a name from a macro, such as event/flake_*, mean this picture? */
+export function means(wanted, name) {
+  if (!wanted.includes('*')) return wanted === name;
+  const pattern = wanted.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+  return new RegExp(`^${pattern}$`).test(name);
+}
+
+export function pic(name, onclick) {
+  if (name.startsWith('@')) {
+    return h('span.pic', { style: 'padding-left: 8px', title: app.state.checks[name] || '' },
+      `built-in check: ${title(name.slice(1))}`);
+  }
+  const found = app.state.pictures.filter((p) => means(name, p.name));
+  if (!found.length) return h('span.pic.missing', null, `${name} is missing`);
+  const text = name.includes('*') ? `${title(name).replace(' *', '')}, ${found.length} pictures` : title(name);
+  return h(onclick ? 'button.pic' : 'span.pic', { title: name, onclick, type: onclick && 'button' },
+    found.slice(0, 4).map((p) => h('img', { src: source(p), alt: '' })), text);
+}
+
+export const either = (value) => list(value).flatMap((name, i) => (i ? [' or ', pic(name)] : [pic(name)]));
+
+export function sentence(step) {
+  const say = [];
+  if (step.if) say.push('If ', either(step.if), ' is showing: ');
+  if (step.unless && !step.swipe) say.push('Unless ', either(step.unless), ' is showing: ');
+  if (step.tap) {
+    say.push('Tap ', either(step.tap));
+    if (step.repeat > 1) say.push(`, up to ${step.repeat} times`);
+    if (step.optional) say.push(', if it is there');
+    if (step.not_like) say.push(', but not ', either(step.not_like));
+    if (step.then_see) say.push('. Then ', either(step.then_see), ' must appear');
+    if (step.then_gone) say.push('. Then ', either(step.then_gone), ' must be gone');
+  } else if (step.wait_for) {
+    say.push('Wait for ', either(step.wait_for), `, at most ${step.timeout ?? 5} seconds`);
+  } else if (step.swipe) {
+    const [x1, y1, x2, y2] = step.swipe;
+    const way = Math.abs(x2 - x1) > Math.abs(y2 - y1) ? (x2 > x1 ? 'left' : 'right') : (y2 > y1 ? 'up' : 'down');
+    say.push(`Scroll ${way}`);
+    if (step.unless) say.push(' until ', either(step.unless), ' is showing');
+  } else say.push(`Pause ${step.wait} seconds`);
+  return h('span', null, say);
+}
+
+export function howOften(seconds) {
+  if (seconds < 1) return 'all the time';
+  if (seconds < 90) return `every ${seconds} seconds`;
+  return `every ${Math.round(seconds / 6) / 10} minutes`;
+}
+
+/** Everywhere a picture is used, as [{macro, role}]. */
+export function uses(name) {
+  const roles = { if: 'checks if it is showing', unless: 'checks if it is showing', tap: 'taps it',
+    wait_for: 'waits for it', not_like: 'avoids it', then_see: 'must appear', then_gone: 'must go away' };
+  const found = [];
+  for (const { name: macro, data } of app.state.items) {
+    if (!data) continue;
+    const note = (value, role) => { if (list(value).some((w) => means(w, name))) found.push({ macro, role }); };
+    note(data.when, 'shows it is on the right screen');
+    note(data.unless, 'shows it is not needed now');
+    (data.steps || []).forEach((step, i) => {
+      for (const [key, role] of Object.entries(roles)) note(step[key], `step ${i + 1}: ${role}`);
+    });
+    note(data.collect?.still, 'collects it, stays still');
+    note(data.collect?.falling, 'collects it, falls');
+  }
+  return found;
+}

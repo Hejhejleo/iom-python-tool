@@ -1,3 +1,8 @@
 __pycache__/
+.venv/
+.idea/
 screen.png
+config.local.json
 *.zip
+.trash/
+.window.json

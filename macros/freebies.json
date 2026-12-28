@@ -1,0 +1,34 @@
+{
+  "note": "Leaves the event if needed, opens the shop, scrolls to the Freebie Pack, claims and closes.",
+  "enabled": true,
+  "every": 120,
+  "threshold": 0.8,
+  "max_taps": 30,
+  "steps": [
+    {"tap": ["freebies/close", "freebies/3_close"], "if": ["event/fight", "@snow_field"], "wait": 1.5},
+    {
+      "tap": ["freebies/shop_icon", "freebies/1_open*"],
+      "unless": "freebies/shop_open",
+      "wait": 1.5,
+      "then_see": ["freebies/shop_open", "freebies/3_close"]
+    },
+    {
+      "note": "To the top of the shop, unless the pack is already in view.",
+      "swipe": [0.5, 0.4, 0.5, 0.75],
+      "if": "freebies/shop_open",
+      "unless": ["freebies/pack_label", "freebies/claim"],
+      "repeat": 8,
+      "wait": 0.7
+    },
+    {
+      "note": "Then down until the pack shows up.",
+      "swipe": [0.5, 0.75, 0.5, 0.45],
+      "if": "freebies/shop_open",
+      "unless": ["freebies/pack_label", "freebies/claim"],
+      "repeat": 10,
+      "wait": 0.7
+    },
+    {"tap": ["freebies/claim", "freebies/2_claim"], "repeat": 6, "optional": true, "wait": 1.5},
+    {"tap": ["freebies/close", "freebies/3_close"]}
+  ]
+}

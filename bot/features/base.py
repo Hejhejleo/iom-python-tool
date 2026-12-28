@@ -1,7 +1,17 @@
+DETECTORS = {}  # name -> function(img) giving True or False
+
+
+def detector(function):
+    """Makes a function usable in macros, as "@name_of_function"."""
+    DETECTORS[f"@{function.__name__}"] = function
+    return function
+
+
 class Feature:
-    name = "unnamed"      # must match the key in config.json
+    """Something the bot does. For plain "see it, tap it" jobs, write a macro instead."""
+    name = "unnamed"      # its name under "features" in config.json
     interval = 1.0        # seconds between runs
-    parent = None         # name of the feature this one sits under
+    parent = None         # name of the feature or macro this one sits under
 
     def __init__(self, device, settings, log):
         self.device, self.settings, self.log = device, settings, log

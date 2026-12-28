@@ -1,38 +1,98 @@
-"""Everything that talks to the emulator."""
+"""Everything that talks to the emulator or phone."""
+import gzip
 import re
-import subprocess
+import struct
+import threading
+import time
+import zlib
 
 import cv2
 import numpy as np
 
-# The display the game is on, as screencap names it (mumuscreen001).
-GAME_DISPLAY = "4619827767814508545"
+from .config import ConfigError
+from .connection import call, find_adb, find_device
+
+
+class Stopped(Exception):
+    """Stop was pressed. Ends whatever is running, before the next tap."""
 
 
 class Device:
-    def __init__(self, adb, serial, log=print):
-        self.adb, self.serial, self.log = adb, serial, log
+    def __init__(self, data, log=print):
+        self.data, self.log = data, log
+        self.game = data["game"]
         self.dry_run = True
-        self.input_display = None
+        self.fast = True
+        self.stop_event = threading.Event()
+        self.adb = self.serial = None
+        self.tap_display = self.shot_display = None  # None = the only display
+        self.front, self.front_at = False, float("-inf")
 
     def _run(self, *args):
-        return subprocess.run([self.adb, *args], capture_output=True,
-                              check=True, timeout=15).stdout
+        return call(self.adb, "-s", self.serial, *args)
 
     def connect(self):
-        self._run("connect", self.serial)
-        # Taps use a different display number than screenshots. Look it up.
-        info = self._run("-s", self.serial, "shell", "dumpsys", "display").decode(errors="ignore")
-        match = re.search(r"displayId=(\d+), uniqueId='local:" + GAME_DISPLAY + "'", info)
-        if not match:
-            raise RuntimeError("game display not found, is the game open?")
-        self.input_display = match.group(1)
-        self.log(f"game is on display {self.input_display}")
+        self.adb = find_adb(self.data["adb"])
+        self.serial = find_device(self.adb, self.game, self.data["device"])
+        self._find_display()
+        self.log(f"connected to {self.serial}")
+
+    def _find_display(self):
+        # Taps and screenshots use different numbers for the same display.
+        info = self._run("shell", "dumpsys", "display").decode(errors="ignore")
+        displays = dict(re.findall(r"displayId=(\d+), uniqueId='local:(\d+)'", info))
+        wanted = str(self.data.get("display", "auto"))
+        if wanted == "auto":
+            if len(displays) < 2:
+                return
+            wanted = self._game_display()
+            if wanted is None:
+                raise RuntimeError("open the game first, so its display can be found")
+        if wanted not in displays:
+            raise ConfigError(f'display {wanted} not found. Choices: {", ".join(displays) or "auto"}')
+        self.tap_display, self.shot_display = wanted, displays[wanted]
+
+    def _activities(self):
+        return self._run("shell", "dumpsys", "activity", "activities").decode(errors="ignore")
+
+    def _game_display(self):
+        display = None
+        for line in self._activities().splitlines():
+            match = re.match(r"\s*Display #(\d+)", line)
+            if match:
+                display = match.group(1)
+            elif "ResumedActivity" in line and f"{self.game}/" in line and display:
+                return display
+        return None
+
+    def game_in_front(self):
+        """Is the game the open app? Asked at most every 2 seconds."""
+        if time.monotonic() - self.front_at > 2:
+            self.front = any("ResumedActivity" in line and f"{self.game}/" in line
+                             for line in self._activities().splitlines())
+            self.front_at = time.monotonic()
+        return self.front
+
+    def check_stop(self):
+        if self.stop_event.is_set():
+            raise Stopped
+
+    def wait(self, seconds):
+        """Sleep, but wake up at once when Stop is pressed."""
+        if self.stop_event.wait(seconds):
+            raise Stopped
 
     def screen(self):
-        data = self._run("-s", self.serial, "exec-out", "screencap",
-                         "-d", GAME_DISPLAY, "-p")
-        start = data.find(b"\x89PNG")  # skip MuMu's warning text
+        self.check_stop()
+        if self.fast:
+            try:
+                return self._fast_screen()
+            except (RuntimeError, OSError, EOFError, ValueError, zlib.error, struct.error):
+                self.fast = False
+                self.log("fast screenshots do not work here, using the slower kind")
+        display = ["-d", self.shot_display] if self.shot_display else []
+        data = self._run("exec-out", "screencap", *display, "-p")
+        start = data.find(b"\x89PNG")  # skip any warning text in front
         img = None
         if start >= 0:
             img = cv2.imdecode(np.frombuffer(data[start:], np.uint8), cv2.IMREAD_COLOR)
@@ -40,9 +100,28 @@ class Device:
             raise RuntimeError("could not read the screen")
         return img
 
+    def _fast_screen(self):
+        """Raw pixels, lightly packed. Making a PNG takes the phone much longer."""
+        display = f"-d {self.shot_display} " if self.shot_display else ""
+        data = self._run("exec-out", f"screencap {display}2>/dev/null | gzip -1")
+        data = gzip.decompress(data[max(0, data.find(b"\x1f\x8b\x08")):])
+        width, height, kind = struct.unpack("<III", data[:12])
+        extra = len(data) - width * height * 4  # the header is 12 or 16 bytes
+        if kind not in (1, 2) or extra not in (12, 16):
+            raise ValueError("unknown screenshot format")
+        pixels = np.frombuffer(data, np.uint8, offset=extra).reshape(height, width, 4)
+        return cv2.cvtColor(pixels, cv2.COLOR_RGBA2BGR)
+
     def tap(self, x, y):
-        self.log(f"{'would tap' if self.dry_run else 'tap'} {x},{y}")
+        # A swipe that stays put is an 80 ms press. The game misses instant taps.
+        self._input(f"tap {x},{y}", x, y, x, y, 80)
+
+    def swipe(self, x1, y1, x2, y2, ms=400):
+        self._input(f"swipe {x1},{y1} to {x2},{y2}", x1, y1, x2, y2, ms)
+
+    def _input(self, text, *numbers):
+        self.check_stop()
+        self.log(f"would {text}" if self.dry_run else text)
         if not self.dry_run:
-            # A swipe that stays put is an 80 ms press. The game misses instant taps.
-            self._run("-s", self.serial, "shell", "input", "-d", self.input_display,
-                      "swipe", str(x), str(y), str(x), str(y), "80")
+            display = ["-d", self.tap_display] if self.tap_display else []
+            self._run("shell", "input", *display, "swipe", *map(str, numbers))

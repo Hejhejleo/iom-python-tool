@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from .base import Feature
+from .base import Feature, detector
 
 
 def detect(img, top, bottom):
@@ -18,8 +18,9 @@ def detect(img, top, bottom):
     return sorted(found, key=lambda ball: ball[1])
 
 
-def on_snow_field(img):
-    """True only if the middle of the screen is mostly snow."""
+@detector
+def snow_field(img):
+    """True only if the middle of the screen is mostly blue snow."""
     h, w = img.shape[:2]
     middle = img[int(h * 0.25):int(h * 0.8), int(w * 0.2):int(w * 0.8)]
     hsv = cv2.cvtColor(middle, cv2.COLOR_BGR2HSV)
@@ -27,6 +28,7 @@ def on_snow_field(img):
 
 
 class Baubles(Feature):
+    """Taps blue baubles in the blue version of the Christmas event, by colour."""
     name = "baubles"
     parent = "event"
     interval = 0.5  # seconds between taps
@@ -34,7 +36,7 @@ class Baubles(Feature):
     def tick(self):
         img = self.device.screen()
         # Never tap on shop or menu screens: gem icons are blue too.
-        if not on_snow_field(img):
+        if not snow_field(img):
             return
         # Only the play field, so the ball icons in the menus are left alone.
         height = img.shape[0]

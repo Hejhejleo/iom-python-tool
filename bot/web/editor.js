@@ -1,0 +1,267 @@
+// Making and changing a macro or a collector.
+import { add, api, app, attempt, button, confirm, dialog, h, list, pic, sentence, toast } from './ui.js';
+import { choose } from './choose.js';
+import { suggest } from './icons.js';
+import { Phone } from './phone.js';
+
+const put = (target, key, value) => {
+  if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete target[key];
+  else target[key] = value;
+};
+
+export function editor(page, options) {
+  const item = app.state.items.find((i) => i.name === options.name);
+  const old = item ? item.name : null;
+  const data = item ? structuredClone(item.data)
+    : options.kind === 'collect' ? { every: 0.1, collect: {} } : { every: 60, steps: [] };
+  const collects = Boolean(data.collect);
+  if (!item && collects && app.state.items.some((i) => i.name === 'event')) data.under = 'event';
+  let name = options.name;
+  let saved = JSON.stringify([name, data]);
+  for (const kind of ['still', 'falling']) { // brought along from Add icons
+    if (options.add?.[kind].length) data.collect[kind] = options.add[kind];
+  }
+  let results = null; // of the last Test
+  let chosen = null;  // number of the open step
+
+  const side = h('div.side.stack');
+  const phone = new Phone({
+    marks: (index) => {
+      const mine = (results || []).filter((r) => r.shot === index && (collects || r.step !== null));
+      const one = collects ? mine[0] : mine.find((r) => r.step === chosen) || mine.at(-1);
+      return { area: collects ? data.collect.area : null, ...one };
+    },
+    moved: () => { if (collects && results) drawResult(); },
+  });
+  const resultLine = h('p.small');
+  const drawResult = () => {
+    const one = results?.find((r) => r.shot === phone.index);
+    resultLine.textContent = one ? `Picture ${phone.index + 1}: ${one.text}` : '';
+  };
+  const unsaved = () => JSON.stringify([name, data]) !== saved;
+  const edited = () => { results = null; draw(); phone.paint(); };
+  const group = () => (/^[\p{L}\p{N}_-]+$/u.test(name) && name !== 'never' ? name : 'pictures');
+
+  /** Shows the pictures in target[key], and lets the user add and remove them. */
+  function slot(target, key, ask, options) {
+    const names = list(target[key]);
+    const set = (value) => { put(target, key, value.length === 1 ? value[0] : value); edited(); };
+    return h('div.row.wrap', { style: 'gap: 6px' },
+      names.map((n) => h('span.row', { style: 'gap: 0' }, pic(n),
+        button('×', () => set(names.filter((other) => other !== n)), 'quiet icon', { 'aria-label': `Remove ${n}` }))),
+      button(names.length ? '+ Another' : '+ Pick', () => choose(phone, ask,
+        () => ({ group: group(), ...options }), (n) => { if (!names.includes(n)) set([...names, n]); }), names.length ? 'quiet' : ''));
+  }
+
+  const field = (label, control, help) => h('div.field', null, h('span', null, label), control,
+    help && h('span.soft.small', null, help));
+  const number = (target, key, usual, more = {}) => h('input', { type: 'number', min: 0, step: 'any',
+    value: target[key] ?? usual, onchange: (e) => {
+      const value = parseFloat(e.target.value);
+      put(target, key, Number.isFinite(value) && value >= 0 ? value : undefined);
+      edited();
+    }, ...more });
+  const tick = (label, on, change) => h('label.check', null,
+    h('input', { type: 'checkbox', checked: on, onchange: (e) => { change(e.target.checked); edited(); } }), label);
+
+  // Steps
+
+  function insert(...steps) {
+    const at = chosen === null ? data.steps.length : chosen + 1;
+    data.steps.splice(at, 0, ...steps);
+    chosen = at + steps.length - 1;
+    edited();
+  }
+
+  function addStep() {
+    const tap = () => choose(phone, 'Draw a box around the button to tap', () => ({ group: group(), base: 'button' }),
+      (n) => insert({ tap: n }));
+    const wait = () => choose(phone, 'Draw a box around what to wait for', () => ({ group: group(), base: 'wait_for' }),
+      (n) => insert({ wait_for: n, timeout: 10 }));
+    const scroll = () => choose(phone, 'First: something only the scrolling screen has, such as its title',
+      () => ({ group: group(), base: 'place' }), (place) => {
+        choose(phone, 'Now: what to scroll to', () => ({ group: group(), base: 'goal', anywhere: true }), (goal) => {
+          // Up to the top first, then down, so it works from anywhere.
+          const same = { if: place, unless: goal, wait: 0.7 };
+          insert({ swipe: [0.5, 0.4, 0.5, 0.75], repeat: 8, ...same }, { swipe: [0.5, 0.75, 0.5, 0.45], repeat: 10, ...same });
+        });
+      });
+    dialog((close) => {
+      const choice = (head, text, run) => h('button.choice', { type: 'button', onclick: () => { close(); run(); } },
+        h('h3', null, head), h('p.soft.small', null, text));
+      return h('div.stack', null, h('h2', null, 'Add a step'), h('div.choices', null,
+        choice('Tap a button', 'Presses something it sees.', tap),
+        choice('Wait for something', 'Goes on once it shows up.', wait),
+        choice('Scroll to something', 'Scrolls a list until it finds it.', scroll),
+        choice('Pause', 'Waits a few seconds.', () => insert({ wait: 2 }))),
+      h('div.row', { style: 'justify-content: flex-end' }, button('Cancel', () => close())));
+    });
+  }
+
+  function stepOptions(step) {
+    const parts = [];
+    if (step.tap) {
+      parts.push(field('What to tap', slot(step, 'tap', 'Draw a box around the button to tap', { base: 'button' }),
+        'With more than one, whichever is there gets tapped.'),
+      field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'times')),
+      field('Then must appear', slot(step, 'then_see', 'Draw a box around what appears after the tap', { base: 'after' }),
+        'If it does not, the macro stops there instead of tapping on.'),
+      field('Never confuse with', slot(step, 'not_like', 'Draw a box around the look-alike', { base: 'look_alike', many: true })),
+      field('Wait after it', h('div.row', null, number(step, 'wait', 1), 'seconds')),
+      tick('Go on if it is not there', Boolean(step.optional), (on) => put(step, 'optional', on || null)),
+      tick('Any colour will do', step.colour === false, (on) => put(step, 'colour', on ? false : null)));
+    } else if (step.wait_for) {
+      parts.push(field('What to wait for', slot(step, 'wait_for', 'Draw a box around what to wait for', { base: 'wait_for' })),
+        field('At most', h('div.row', null, number(step, 'timeout', 5), 'seconds')),
+        tick('Go on if it does not show up', Boolean(step.optional), (on) => put(step, 'optional', on || null)));
+    } else if (step.swipe) {
+      parts.push(field('Until this shows', slot(step, 'unless', 'Draw a box around what to scroll to', { base: 'goal', anywhere: true })),
+        field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'swipes')));
+    } else parts.push(field('Pause', h('div.row', null, number(step, 'wait', 1), 'seconds')));
+    if (step.tap || step.wait_for || step.swipe) {
+      parts.push(field('Only if this shows', slot(step, 'if', 'Draw a box around what must be showing', { base: 'only_if' }),
+        step.swipe ? 'Keeps it from scrolling on another screen.' : null));
+    }
+    if (step.tap || step.wait_for) {
+      parts.push(field('Not if this shows', slot(step, 'unless', 'Draw a box around what must not be showing', { base: 'not_if' })));
+    }
+    return h('div.options.stack', null, parts);
+  }
+
+  function stepCard(step, i) {
+    const outcome = results?.find((r) => r.step === i);
+    const move = (by) => {
+      data.steps.splice(i + by, 0, ...data.steps.splice(i, 1));
+      chosen = i + by;
+      edited();
+    };
+    return h(`div.step${chosen === i ? '.open' : ''}`, null,
+      h('div.line', null,
+        h(`span.number${outcome ? (outcome.ok ? '.ok' : '.no') : ''}`, null, i + 1),
+        h('button.say', { type: 'button', 'aria-expanded': String(chosen === i), onclick: () => {
+          chosen = chosen === i ? null : i;
+          if (outcome && Number.isInteger(outcome.shot)) phone.show(outcome.shot);
+          draw();
+        } }, sentence(step)),
+        button('↑', () => move(-1), 'quiet icon', { disabled: i === 0, 'aria-label': 'Move up' }),
+        button('↓', () => move(1), 'quiet icon', { disabled: i === data.steps.length - 1, 'aria-label': 'Move down' }),
+        button('×', () => {
+          const [gone] = data.steps.splice(i, 1);
+          chosen = null;
+          edited();
+          toast('Step removed', { action: 'Undo', run: () => { data.steps.splice(i, 0, gone); edited(); } });
+        }, 'quiet icon', { 'aria-label': 'Remove step' })),
+      outcome && h('div.outcome', null, h(`span${outcome.ok ? '.soft' : '.error'}`, null, outcome.text),
+        Number.isInteger(outcome.shot) && h('button', { type: 'button', onclick: () => { chosen = i; phone.show(outcome.shot); draw(); } }, 'Show')),
+      chosen === i && stepOptions(step));
+  }
+
+  const steps = () => {
+    const first = results?.find((r) => r.step === null);
+    return h('div.stack', null, h('h2', null, 'Steps'),
+      first && h(`p.small${first.ok ? '.soft' : '.error'}`, null, first.text),
+      data.steps.length ? data.steps.map(stepCard) : h('div.card.empty', null, 'No steps yet. Add the first button to press.'),
+      h('div', null, button('+ Add a step', addStep)));
+  };
+
+  const collecting = () => {
+    const { collect } = data;
+    return h('div.stack', null, h('h2', null, 'What to collect'),
+      h('div.card.stack', null,
+        field('Where it may tap', h('div.row', null, h('span', null, collect.area ? 'Drawn, shown in blue' : 'Not drawn yet'),
+          button(collect.area ? 'Draw again' : 'Draw', () => phone.pick('Draw a box around where it may tap. Leave out buttons and menus',
+            (shot, [x, y, w, height]) => {
+              const { naturalWidth, naturalHeight } = phone.img;
+              collect.area = [x / naturalWidth, y / naturalHeight, (x + w) / naturalWidth, (y + height) / naturalHeight]
+                .map((n) => Math.round(n * 1000) / 1000);
+              phone.endPick();
+              edited();
+            }), 'quiet'))),
+        field('Things to collect', h('div', null, button('Find them for me', async (e) => {
+          if (!phone.count) { toast('Record first'); return; }
+          const el = e.currentTarget;
+          el.textContent = 'Looking...';
+          const more = await attempt(() => suggest(group(), [...list(collect.still), ...list(collect.falling)], collect.area), el);
+          el.textContent = 'Find them for me';
+          if (!more) return;
+          for (const kind of ['still', 'falling']) put(collect, kind, [...new Set([...list(collect[kind]), ...more[kind]])]);
+          edited();
+        })), 'Shows what the bot found in the recording. Or add them yourself:'),
+        field('Things that stay still', slot(collect, 'still', 'Draw a close box around one of them', { base: 'still', many: true, anywhere: true }),
+          'Ores and the like. A gold version needs its own picture.'),
+        field('Things that fall', slot(collect, 'falling', 'Draw a close box around one of them', { base: 'falling', many: true, anywhere: true }),
+          'Snowflakes and the like. They may spin.')),
+      resultLine);
+  };
+
+  // The whole page
+
+  async function test(event) {
+    const el = event.currentTarget;
+    el.textContent = 'Testing...';
+    const answer = await attempt(() => api('test', { name, data }), el);
+    el.textContent = 'Test';
+    if (!answer) return;
+    ({ results } = answer);
+    if (collects) {
+      const best = results.reduce((a, b) => ((b.good?.length ?? 0) + (b.falling?.length ?? 0) * 3
+        > (a.good?.length ?? 0) + (a.falling?.length ?? 0) * 3 ? b : a));
+      phone.show(best.shot);
+      const right = results.filter((r) => r.ok).length;
+      toast(right ? `On the right screen in ${right} of ${results.length} pictures. Go through them to see what it would tap`
+        : 'Its screen is in none of the pictures. Open it in the game and record again');
+    } else {
+      const last = results.at(-1);
+      chosen = null;
+      if (Number.isInteger(last.shot)) phone.show(last.shot);
+      toast(last.ok ? 'It gets to the end' : 'It would stop, see the step in red');
+    }
+    draw();
+    drawResult();
+    phone.paint();
+  }
+
+  async function save(event) {
+    const done = await attempt(async () => {
+      await api('save_macro', { name, data, old });
+      return true;
+    }, event.currentTarget);
+    if (!done) return;
+    saved = JSON.stringify([name, data]);
+    await app.refresh();
+    toast(old ? 'Saved' : 'Saved. Switch it on when you want to use it');
+    app.go('home');
+  }
+
+  function draw() {
+    const top = side.scrollTop;
+    side.replaceChildren();
+    const others = app.state.items.filter((i) => i.name !== old && i.kind !== 'broken').map((i) => i.name);
+    add(side, [
+      h('div.row.bar', null, button('‹ Back', () => app.go('home'), 'quiet'), h('h1.grow', null, name || 'No name'),
+        button('Test', test, '', { title: 'Tries it on the recording. Nothing gets tapped' }), button('Save', save, 'main')),
+      h('div.card.stack', null,
+        field('Name', h('input', { type: 'text', value: name, onchange: (e) => { name = e.target.value.trim().replace(/\s+/g, '_'); draw(); } })),
+        field('Its screen', slot(data, 'when', 'Draw a box around something only this screen has, such as its title', { base: 'screen' }),
+          'It only works while this is showing.'),
+        field('How often', h('div.row', null, 'every', number(data, 'every', 60), 'seconds')),
+        field('Only while this is on', h('select', { value: data.under ?? '', onchange: (e) => { put(data, 'under', e.target.value); edited(); } },
+          h('option', { value: '' }, 'Always'), others.map((n) => h('option', { value: n }, n)))),
+        (data.unless || !collects) && field('Not while this shows', slot(data, 'unless', 'Draw a box around what must not be showing', { base: 'not_if' }))),
+      collects ? collecting() : steps(),
+    ]);
+    side.scrollTop = top;
+  }
+
+  draw();
+  add(page, h('div.editor', null, side, phone.el));
+  return {
+    changed: draw,
+    pulse: (before) => {
+      if (before?.shots.id !== app.pulse.shots.id) { results = null; draw(); }
+      phone.pulse(before);
+    },
+    unsaved,
+    leave: async () => !unsaved() || confirm('Leave without saving?', 'Your changes to this will be lost. Pictures you made are kept.', 'Leave', true),
+  };
+}

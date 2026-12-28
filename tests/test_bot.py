@@ -1,0 +1,596 @@
+"""Run with: python -m unittest discover tests"""
+import gzip
+import json
+import tempfile
+import threading
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+from unittest import mock
+
+import cv2
+import numpy as np
+
+from bot import (capture, config, connection, device, engine, finder, macros, server, studio,
+                 vision)
+
+GREEN, RED, BLUE = (60, 180, 20), (40, 30, 170), (200, 90, 30)
+
+
+def icon(colour, seed=1, size=48):
+    """A made-up pixel art button."""
+    small = np.random.default_rng(seed).integers(0, 2, (8, 8), np.uint8)
+    img = np.full((size, size, 3), colour, np.uint8)
+    img[cv2.resize(small, (size, size), interpolation=cv2.INTER_NEAREST) == 1] = 235
+    return img
+
+
+def screen(*things, size=(500, 900)):
+    img = np.full((size[1], size[0], 3), 90, np.uint8)
+    for piece, x, y in things:
+        img[y:y + piece.shape[0], x:x + piece.shape[1]] = piece
+    return img
+
+
+class FakeDevice(device.Device):
+    """Shows a list of screens. Each tap moves on to the next one."""
+
+    def __init__(self, *screens):
+        self.lines, self.sent, self.screens = [], [], list(screens)
+        super().__init__({"adb": "x", "device": "x", "game": "g"}, self.lines.append)
+        self.dry_run = False
+
+    def screen(self):
+        self.check_stop()
+        return self.screens[0]
+
+    def _run(self, *args):
+        self.sent.append([int(n) for n in args[3:7]])
+        if len(self.screens) > 1:
+            self.screens.pop(0)
+
+    def wait(self, seconds):
+        super().wait(min(seconds, 0.01))
+
+
+class FolderTest(unittest.TestCase):
+    """Runs with its own empty templates and macros folders."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        for target, name in ((vision, "TEMPLATES"), (macros, "FOLDER")):
+            path = self.root / name
+            path.mkdir()
+            patch = mock.patch.object(target, name, path)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.title, self.button = icon(BLUE, 7), icon(GREEN, 1)
+        self.image("shop/title", self.title)
+        self.image("shop/claim", self.button)
+        self.shop = screen((self.title, 200, 20), (self.button, 100, 600))
+
+    def image(self, name, img, **info):
+        path = vision.TEMPLATES / f"{name}.png"
+        path.parent.mkdir(exist_ok=True)
+        cv2.imwrite(str(path), img)
+        if info:
+            path.with_suffix(".json").write_text(json.dumps(info))
+
+
+class MacroTest(FolderTest):
+    def macro(self, dev, *steps, **extra):
+        data = {"enabled": True, "when": "shop/title", "steps": list(steps), **extra}
+        path = macros.FOLDER / "test.json"
+        path.write_text(json.dumps(data))
+        return macros.Macro(path, dev, {}, dev.log, {})
+
+    def taps(self, img, **step):
+        dev = FakeDevice(*(img if isinstance(img, list) else [img]))
+        self.macro(dev, {"tap": "shop/claim", **step}).tick()
+        self.log = "\n".join(dev.lines)
+        return [tuple(s[:2]) for s in dev.sent]
+
+    def test_taps_the_button(self):
+        self.assertEqual(self.taps(self.shop), [(124, 624)])
+
+    def test_wrong_screen(self):
+        self.assertEqual(self.taps(screen((self.button, 100, 600))), [])
+
+    def test_same_shape_other_colour(self):
+        self.assertEqual(self.taps(screen((self.title, 200, 20), (icon(RED, 1), 100, 600))), [])
+
+    def test_greyed_out(self):
+        dark = (self.button * 0.4).astype(np.uint8)
+        self.assertEqual(self.taps(screen((self.title, 200, 20), (dark, 100, 600))), [])
+
+    def test_two_look_alikes(self):
+        two = screen((self.title, 200, 20), (self.button, 100, 600), (self.button, 300, 600))
+        self.assertEqual(self.taps(two), [])
+        self.assertIn("look-alikes", self.log)
+        self.assertEqual(len(self.taps(two, pick="best")), 1)
+
+    def test_outside_its_area(self):
+        self.image("shop/claim", self.button, area=[0, 0, 1, 0.5])
+        self.assertEqual(self.taps(self.shop), [])
+
+    def test_not_like(self):
+        real = self.button.copy()
+        real[30:, 30:] = 0  # nearly the same button, with a price on it
+        self.image("shop/buy", real)
+        img = screen((self.title, 200, 20), (real, 100, 600))
+        self.assertEqual(len(self.taps(img, threshold=0.6, colour=False)), 1)
+        self.assertEqual(self.taps(img, threshold=0.6, colour=False, not_like="shop/buy"), [])
+
+    def test_never_next_to_the_button(self):
+        gem = icon(RED, 5, 24)
+        self.image("never/gem", gem)
+        near = screen((self.title, 200, 20), (self.button, 100, 600), (gem, 150, 610))
+        far = screen((self.title, 200, 20), (self.button, 100, 600), (gem, 400, 100))
+        self.assertEqual(self.taps(near), [])
+        self.assertIn("never/gem", self.log)
+        self.assertEqual(len(self.taps(far)), 1)
+
+    def test_never_on_the_whole_screen(self):
+        popup = icon(RED, 6, 60)
+        self.image("never/confirm", popup, blocks="screen")
+        self.assertEqual(self.taps(screen((self.title, 200, 20), (self.button, 100, 600),
+                                          (popup, 400, 100))), [])
+
+    def test_offset_off_the_screen(self):
+        self.assertEqual(self.taps(self.shop, offset=[0, -5000]), [])
+
+    def test_other_screen_size(self):
+        self.image("shop/claim", self.button, screen=[500, 900])
+        self.image("shop/title", self.title, screen=[500, 900])
+        big = cv2.resize(self.shop, None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
+        self.assertEqual(self.taps(big, offset=[0, 10]), [(248, 1268)])
+
+    def test_strikes_switch_it_off(self):
+        dev = FakeDevice(self.shop)
+        macro = self.macro(dev, {"tap": "shop/claim", "then_gone": "shop/claim", "timeout": 0.05})
+        for _ in range(3):
+            self.assertTrue(macro.enabled)
+            macro.tick()
+        self.assertFalse(macro.enabled)
+
+    def test_tap_limit(self):
+        dev = FakeDevice(self.shop)
+        self.macro(dev, {"tap": "shop/claim", "repeat": 99}, max_taps=4).tick()
+        self.assertEqual(len(dev.sent), 4)
+
+    def test_dry_run(self):
+        dev = FakeDevice(self.shop)
+        dev.dry_run = True
+        self.macro(dev, {"tap": "shop/claim", "repeat": 5}).tick()
+        self.assertEqual(dev.sent, [])
+        self.assertIn("would tap 124,624", dev.lines)
+
+    def test_stop_ends_a_repeat(self):
+        dev = FakeDevice(self.shop)
+        macro = self.macro(dev, {"tap": "shop/claim", "repeat": 9})
+        original = dev._run
+
+        def run(*args):
+            original(*args)
+            dev.stop_event.set()
+        dev._run = run
+        with self.assertRaises(device.Stopped):
+            macro.tick()
+        self.assertEqual(len(dev.sent), 1)
+
+    def test_blind_swipe_needs_a_screen(self):
+        with self.assertRaisesRegex(config.ConfigError, "blind"):
+            self.macro(FakeDevice(self.shop), {"swipe": [0.5, 0.8, 0.5, 0.2]}, when=[])
+
+    def test_swipe_after_leaving_the_screen(self):
+        dev = FakeDevice(self.shop, screen())
+        self.macro(dev, {"tap": "shop/claim"}, {"swipe": [0.5, 0.8, 0.5, 0.2]}).tick()
+        self.assertEqual(len(dev.sent), 1)
+
+    def test_scrolls_until_found(self):
+        top = screen((self.title, 200, 20))
+        dev = FakeDevice(top, top, top, self.shop)
+        self.macro(dev, {"swipe": [0.5, 0.8, 0.5, 0.4], "if": "shop/title", "unless": "shop/claim",
+                         "repeat": 9}, {"tap": "shop/claim"}).tick()
+        self.assertEqual([s[:2] for s in dev.sent], [[249, 719]] * 3 + [[124, 624]])
+
+    def test_mistakes_are_explained(self):
+        for step, text in (({"tap": "shop/claim", "repaet": 2}, 'did you mean "repeat"'),
+                           ({"tap": "shop/nope"}, "no image"), ({"tap": "shop/claim", "if": "@x"},
+                           "no detector"), ({}, "needs one of")):
+            with self.assertRaisesRegex(config.ConfigError, text):
+                self.macro(FakeDevice(self.shop), step)
+
+    def test_broken_macro_does_not_stop_the_others(self):
+        self.macro(FakeDevice(self.shop), {"tap": "shop/claim"})
+        (macros.FOLDER / "bad.json").write_text("{oops")
+        lines = []
+        good = macros.load_macros(FakeDevice(self.shop), {"features": {}}, lines.append)
+        self.assertEqual([m.name for m in good], ["test"])
+        self.assertIn("bad.json, line 1", lines[0])
+
+    def test_capture_then_find(self):
+        box = (100, 600, 48, 48)
+        capture.save(self.shop, box, "shop/new")
+        self.assertEqual(len(vision.find(self.shop, vision.load("shop/new")[0])), 1)
+        with self.assertRaises(config.ConfigError):
+            capture.save(self.shop, (300, 300, 50, 50), "shop/plain")
+
+
+class CollectorTest(FolderTest):
+    AREA = [0.1, 0.2, 0.9, 0.9]
+
+    def flake(self, angle):
+        img = np.full((60, 60, 3), 90, np.uint8)
+        for turn in range(0, 180, 45):
+            a = np.radians(turn + angle)
+            dx, dy = int(26 * np.cos(a)), int(26 * np.sin(a))
+            colour = (240, 240, 240) if turn % 90 == 0 else (200, 120, 60)
+            cv2.line(img, (30 - dx, 30 - dy), (30 + dx, 30 + dy), colour, 7)
+        return img
+
+    def collector(self, dev, **what):
+        path = macros.FOLDER / "ores.json"
+        path.write_text(json.dumps({"enabled": True, "when": "shop/title",
+                                    "collect": {"area": self.AREA, **what}}))
+        return macros.load_macros(dev, {"features": {}}, dev.lines.append)[0]
+
+    def test_ores_only_in_the_area_and_on_the_screen(self):
+        ore = icon(GREEN, 3)
+        self.image("ores/a", ore)
+        things = (ore, 100, 300), (ore, 300, 500), (ore, 100, 850)  # the last is outside
+        dev = FakeDevice(screen((self.title, 200, 20), *things))
+        self.collector(dev, still="ores/a").tick()
+        self.assertEqual(len(dev.sent), 2)
+        for x, y in ((124, 324), (324, 524)):
+            self.assertTrue(any(abs(s[0] - x) < 5 and abs(s[1] - y) < 5 for s in dev.sent))
+        dev = FakeDevice(screen(*things))  # another screen
+        self.collector(dev, still="ores/a").tick()
+        self.assertEqual(dev.sent, [])
+
+    def test_never_goes_for_ores_too(self):
+        ore, gem = icon(GREEN, 3), icon(RED, 5, 24)
+        self.image("ores/a", ore)
+        self.image("never/gem", gem)
+        dev = FakeDevice(screen((self.title, 200, 20), (ore, 100, 300), (gem, 115, 340)))
+        self.collector(dev, still="ores/a").tick()
+        self.assertEqual(dev.sent, [])
+
+    def test_falling_and_spinning(self):
+        self.image("ores/flake", self.flake(0))
+        dev = FakeDevice(screen())
+        bot = self.collector(dev, falling="ores/flake")
+        at = [screen((self.title, 200, 20), (self.flake(10 + 20 * n), 200, 250 + 60 * n))
+              for n in range(3)]
+        self.assertEqual(bot.falling_ones(at[0], 10.0), [])  # one look says nothing yet
+        x, y, side, fall = bot.falling_ones(at[1], 10.5)[0]
+        self.assertTrue(abs(x - 230) < 8 and abs(y - 340) < 8 and 100 < fall < 140, (x, y, fall))
+        self.assertEqual(bot.falling_ones(at[1], 11.0), [])  # it stays put, so not falling
+
+    def test_mistakes(self):
+        dev = FakeDevice(screen())
+        for what in ({"still": []}, {"still": "shop/claim", "area": [0, 0, 2, 1]},
+                     {"stil": "shop/claim"}):
+            with self.assertRaises(IndexError):
+                self.collector(dev, **what)
+        self.assertIn('did you mean "still"', dev.lines[-1])
+
+
+class StudioTest(FolderTest):
+    """What the window does with the files."""
+
+    def setUp(self):
+        super().setUp()
+        for target, name, path in ((config, "LOCAL", "local.json"), (studio, "TRASH", "trash")):
+            patch = mock.patch.object(target, name, self.root / path)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.studio = studio.Studio()
+        self.data = {"when": "shop/title", "every": 60, "steps": [{"tap": "shop/claim"}]}
+
+    def saved(self, name):
+        return config.read_json(macros.FOLDER / f"{name}.json")
+
+    def test_save_change_and_rename_a_macro(self):
+        self.studio.save_macro("daily", self.data)
+        self.assertFalse(self.saved("daily")["enabled"])  # new ones never start by themselves
+        self.studio.switch("daily", True)
+        self.studio.save_macro("child", {**self.data, "under": "daily"})
+        self.studio.save_macro("reward", self.data, old="daily")
+        self.assertFalse((macros.FOLDER / "daily.json").exists())
+        self.assertEqual(self.saved("child")["under"], "reward")
+        self.assertTrue(next(i for i in self.studio.state()["items"]
+                             if i["name"] == "reward")["enabled"])
+
+    def test_refuses_unsafe_or_wrong_macros(self):
+        self.studio.save_macro("daily", self.data)
+        for name, data in (("daily", self.data), ("../x", self.data), ("never", self.data),
+                           ("baubles", self.data), ("a", {**self.data, "every": 0}),
+                           ("a", {"steps": self.data["steps"]}),
+                           ("a", {**self.data, "steps": [{"tap": "shop/nothing"}]})):
+            with self.assertRaises(config.ConfigError):
+                self.studio.save_macro(name, data)
+        self.assertEqual([p.stem for p in macros.FOLDER.glob("*")], ["daily"])
+
+    def test_room_for_repeats(self):
+        self.data["steps"][0]["repeat"] = 25
+        self.studio.save_macro("daily", self.data)
+        self.assertEqual(self.saved("daily")["max_taps"], 25)
+
+    def test_delete_and_undo(self):
+        self.studio.save_macro("daily", self.data)
+        self.studio.switch("daily", True)
+        key = self.studio.delete_macro("daily")["undo"]
+        self.studio.save_macro("daily", self.data)  # must not inherit the old switch
+        self.assertFalse(next(i for i in self.studio.state()["items"]
+                              if i["name"] == "daily")["enabled"])
+        with self.assertRaises(config.ConfigError):
+            self.studio.undo(key)
+        self.studio.delete_macro("daily")
+        self.studio.undo(key)
+        self.assertEqual(self.saved("daily")["steps"], self.data["steps"])
+
+    def test_rename_a_picture_everywhere(self):
+        steps = [{"tap": ["shop/claim", "shop/title"], "note": "shop/claim"}]
+        self.studio.save_macro("daily", {**self.data, "steps": steps})
+        self.studio.rename_picture("shop/claim", "shop/get")
+        self.assertEqual(self.saved("daily")["steps"],
+                         [{"tap": ["shop/get", "shop/title"], "note": "shop/claim"}])
+        self.studio.save_macro("all", {**self.data, "steps": [{"tap": "shop/g*"}]})
+        with self.assertRaises(config.ConfigError):
+            self.studio.rename_picture("shop/get", "shop/claim")
+        with self.assertRaises(config.ConfigError):
+            self.studio.rename_picture("shop/get", "never/get")
+
+    def test_replace_keeps_settings(self):
+        self.studio._use(studio.Shots([self.shop]), [0])
+        self.studio.set_picture("shop/claim", {"threshold": 0.7, "blocks": None})
+        with self.assertRaises(config.ConfigError):
+            self.studio.save_picture("shop/claim", 0, [100, 600, 48, 48])
+        self.studio.save_picture("shop/claim", 0, [100, 600, 48, 48], replace=True)
+        info = vision.load("shop/claim")[0].info
+        self.assertEqual((info["threshold"], info["screen"]), (0.7, [500, 900]))
+
+    def test_inspect_warns_about_look_alikes(self):
+        two = screen((self.button, 100, 600), (self.button, 300, 600))
+        self.studio._use(studio.Shots([two, self.shop]), [0, 1])
+        answer = self.studio.inspect(0, [100, 600, 48, 48], anywhere=True)
+        self.assertEqual((len(answer["places"]), answer["seen"], answer["looked"]), (2, 2, 2))
+
+    def test_trying_a_macro_on_a_recording(self):
+        shut = screen((self.button, 100, 600))
+        self.studio._use(studio.Shots([shut, self.shop]), [0, 1])
+        good = self.studio.test("x", self.data)["results"]
+        self.assertEqual([(r["step"], r["ok"], r["shot"]) for r in good],
+                         [(None, True, 1), (0, True, 1)])
+        self.assertEqual(good[1]["point"], [124, 624])
+        self.data["steps"][0]["then_gone"] = "shop/claim"
+        self.assertFalse(self.studio.test("x", self.data)["results"][-1]["ok"])
+
+    def test_only_the_window_itself_may_ask(self):
+        window = server.Window(self.studio)
+        threading.Thread(target=window.serve_forever, daemon=True).start()
+        self.addCleanup(window.server_close)
+        self.addCleanup(window.shutdown)
+        base = f"http://127.0.0.1:{window.port}"
+        cookie = f"obelisk{window.port}={window.key}"
+
+        def ask(path, body=None, **headers):
+            request = urllib.request.Request(base + path, body, {
+                k.replace("_", "-"): v for k, v in headers.items()})
+            try:
+                with urllib.request.urlopen(request, timeout=5) as answer:
+                    return answer.status
+            except urllib.error.HTTPError as error:
+                return error.code
+
+        kind = "application/json"
+        self.assertEqual(ask("/", Cookie=cookie), 200)
+        self.assertEqual(ask("/"), 403)
+        self.assertEqual(ask("/?key=wrong"), 403)
+        self.assertEqual(ask("/", Cookie=cookie, Host="evil.example"), 403)
+        self.assertEqual(ask("/api/state", b"{}", Content_Type=kind), 403)
+        self.assertEqual(ask("/api/state", b"{}", Content_Type="text/plain", Cookie=cookie), 403)
+        self.assertEqual(ask("/api/state", b"{}", Content_Type=kind, Cookie=cookie), 200)
+        self.assertEqual(ask("/api/_shot", b"{}", Content_Type=kind, Cookie=cookie), 404)
+        for path in ("/../server.py", "/%2e%2e/server.py", "/picture/../../config",
+                     "/picture/%2e%2e/config"):
+            self.assertEqual(ask(path, Cookie=cookie), 404)
+
+
+class FinderTest(FolderTest):
+    """Finding icons in a recording."""
+
+    def setUp(self):
+        super().setUp()
+        self.field = np.full((900, 500, 3), (150, 90, 110), np.uint8)
+        self.ore, self.gem = self.outlined(icon(GREEN, 3, 34)), self.outlined(icon(RED, 5, 34))
+
+    @staticmethod
+    def outlined(img):
+        return cv2.copyMakeBorder(img, 3, 3, 3, 3, cv2.BORDER_CONSTANT, value=(10, 10, 10))
+
+    def put(self, *things):
+        img = self.field.copy()
+        for piece, x, y in things:
+            img[y:y + piece.shape[0], x:x + piece.shape[1]] = piece
+        return img
+
+    def search(self, frames, step=0.6):
+        return finder.find(studio.Shots(frames), [n * step for n in range(len(frames))],
+                           list(vision.load_all(print)))
+
+    def test_groups_what_is_the_same(self):
+        frame = self.put((self.ore, 100, 300), (self.ore, 100, 500), (self.gem, 300, 400))
+        found = self.search([frame] * 3)
+        self.assertEqual(sorted((i.kind, i.count, i.known) for i in found),
+                         [("still", 1, None), ("still", 2, None)])
+
+    def test_ignores_what_is_gone_at_once(self):
+        empty, flash = self.put(), self.put((self.ore, 100, 300))
+        self.assertEqual(self.search([empty, flash, empty, empty]), [])
+
+    def test_knows_pictures_and_protects_prices(self):
+        self.image("ores/green", self.ore)
+        self.image("never/price", self.gem[8:32, 8:32])
+        found = self.search([self.put((self.ore, 100, 300), (self.gem, 300, 400))])
+        self.assertEqual(sorted(i.known for i in found), ["never/price", "ores/green"])
+
+    def test_falling_at_different_screenshot_speeds(self):
+        for step, speed in ((0.2, 90), (0.6, 90), (0.5, 120)):
+            frames = [self.put((self.gem, 300, 450), (self.ore, 100 + n % 2 * 4,
+                                                      100 + int(n * step * speed)))
+                      for n in range(round(4 / step))]
+            found = self.search(frames, step)
+            self.assertEqual([i.kind for i in found], ["falling", "still"], (step, speed))
+            self.assertTrue(finder.alike(found[0].look, finder._look(self.ore, (0, 0, 40, 40))))
+
+    def test_other_background_is_the_same_but_gold_is_not(self):
+        gold = self.outlined(icon((40, 170, 210), 3, 34))
+        self.image("ores/green", self.ore)
+        flower = np.full((60, 60, 3), (170, 60, 150), np.uint8)
+        frame = self.put((self.ore, 100, 300), (flower, 290, 290), (self.ore, 300, 300),
+                         (gold, 100, 600))
+        found = self.search([frame] * 3)
+        self.assertEqual(sorted((i.count, i.known or "") for i in found),
+                         [(1, ""), (2, "ores/green")])
+
+    def test_scenery_without_an_outline(self):
+        flower = icon((170, 60, 150), 4, 40)
+        self.assertEqual(self.search([self.put((flower, 100, 300))] * 3), [])
+
+    def test_saves_all_or_nothing(self):
+        app = studio.Studio()
+        app._use(studio.Shots([self.put((self.ore, 100, 300), (self.gem, 300, 400))]), [0])
+        found = app.find_icons()
+        icons = [{"name": f"event/i{n}", "shot": i["shot"], "box": i["box"]}
+                 for n, i in enumerate(found["icons"])]
+        self.assertEqual(len(icons), 2)
+        for wrong in ({**icons[1], "name": icons[0]["name"]}, {**icons[1], "name": "../x"},
+                      {**icons[1], "box": [5, 700, 50, 50]}):
+            with self.assertRaises(config.ConfigError):
+                app.save_icons(found["id"], [icons[0], wrong])
+        with self.assertRaises(config.ConfigError):
+            app.save_icons(found["id"] - 1, icons)
+        self.assertFalse((vision.TEMPLATES / "event").exists())
+        app.save_icons(found["id"], icons)
+        self.assertTrue(all(i["known"] for i in app.find_icons()["icons"]))
+
+
+class ShippedFilesTest(unittest.TestCase):
+    def test_all_macros_load(self):
+        lines = []
+        found = macros.load_macros(FakeDevice(screen()), config.read_json(config.FILE), lines.append)
+        self.assertEqual((sorted(m.name for m in found), lines), (["christmas", "event", "freebies"], []))
+
+    def test_dry_run_is_on(self):
+        self.assertTrue(config.read_json(config.FILE)["dry_run"])
+
+    def test_freebies_from_start_to_end(self):
+        images = {t.name[9:]: t.img for t in vision.load("freebies/*")}
+        home = screen((images["1_open5"], 60, 700))
+        shop = screen((images["2_claim"], 60, 300), (images["3_close"], 400, 20))
+        empty = screen((images["3_close"], 400, 20))
+        dev = FakeDevice(home, shop, shop, empty, home)
+        macro = [m for m in macros.load_macros(dev, config.read_json(config.FILE), dev.log)
+                 if m.name == "freebies"][0]
+        macro.tick()
+        self.assertEqual(len(dev.sent), 4)  # open, claim, claim, close
+
+    def test_event_is_pressed_above_its_label(self):
+        label = vision.load("event/1_open")[0].img
+        dev = FakeDevice(screen((label, 100, 700)))
+        macro = [m for m in macros.load_macros(dev, config.read_json(config.FILE), dev.log)
+                 if m.name == "event"][0]
+        macro.tick()
+        self.assertEqual(dev.sent[0][:2], [131, 654])
+
+
+class ConnectionTest(unittest.TestCase):
+    def find(self, answers, with_game=(), ports=()):
+        answers = iter(answers)
+        with mock.patch.object(connection, "listed", lambda adb: next(answers)), \
+                mock.patch.object(connection, "listening", lambda port: port in ports), \
+                mock.patch.object(connection, "call") as self.call, \
+                mock.patch.object(connection, "has_game", lambda a, s, g: s in with_game):
+            return connection.find_device("adb", "game")
+
+    def test_one_phone(self):
+        self.assertEqual(self.find([{"PHONE": "device"}]), "PHONE")
+
+    def test_emulator_that_needs_connecting(self):
+        found = self.find([{}, {"127.0.0.1:16416": "device"}], ports=(16416,))
+        self.assertEqual(found, "127.0.0.1:16416")
+        self.call.assert_called_once_with("adb", "connect", "127.0.0.1:16416")
+
+    def test_same_emulator_listed_twice(self):
+        both = {"emulator-5554": "device", "127.0.0.1:5555": "device"}
+        self.assertEqual(self.find([both]), "emulator-5554")
+
+    def test_the_one_with_the_game(self):
+        self.assertEqual(self.find([{"A": "device", "B": "device"}], with_game=("B",)), "B")
+
+    def test_unclear_is_an_error(self):
+        with self.assertRaisesRegex(config.ConfigError, "several"):
+            self.find([{"A": "device", "B": "device"}], with_game=("A", "B"))
+        with self.assertRaisesRegex(config.ConfigError, "USB debugging"):
+            self.find([{"A": "unauthorized"}, {"A": "unauthorized"}])
+
+    def test_fast_screenshot_and_fallback(self):
+        img = screen((icon(GREEN), 50, 50), size=(200, 300))
+        raw = (np.array([200, 300, 1, 0], np.uint32).tobytes()
+               + cv2.cvtColor(img, cv2.COLOR_BGR2RGBA).tobytes())
+        png = cv2.imencode(".png", img)[1].tobytes()
+        for packed, fast in ((b"warning" + gzip.compress(raw), True), (b"gzip: not found", False)):
+            dev = device.Device({"adb": "x", "device": "x", "game": "g"}, lambda _: None)
+            dev._run = lambda *args: b"text" + png if args[-1] == "-p" else packed
+            self.assertTrue((dev.screen() == img).all())
+            self.assertEqual(dev.fast, fast)
+
+    def test_display(self):
+        two = b"displayId=0, uniqueId='local:11'\ndisplayId=3, uniqueId='local:22'"
+        acts = (b"Display #0 (activities):\n topResumedActivity=x other/.A\n"
+                b"Display #3 (activities):\n topResumedActivity=x g/.Main\n")
+        dev = FakeDevice()
+        dev._run = lambda *args: two if args[2] == "display" else acts
+        dev._find_display()
+        self.assertEqual((dev.tap_display, dev.shot_display), ("3", "22"))
+        self.assertTrue(dev.game_in_front())
+        dev = FakeDevice()
+        dev._run = lambda *args: b"displayId=0, uniqueId='local:11'"
+        dev._find_display()
+        self.assertIsNone(dev.tap_display)
+
+
+class EngineTest(unittest.TestCase):
+    def test_start_reads_settings_again_and_restarts(self):
+        lines, enabled = [], [True, False]
+        data = config.read_json(config.FILE)
+
+        def load():
+            data["features"]["baubles"]["enabled"] = enabled.pop(0)
+            return data
+        with mock.patch.object(engine.config, "load", load), \
+                mock.patch.object(engine.Device, "connect"), \
+                mock.patch.object(engine.Device, "game_in_front", lambda self: False):
+            bot = engine.Engine(lines.append)
+            first = bot.start()
+            time.sleep(0.2)
+            second = bot.start()  # while the first is still running
+            time.sleep(0.3)
+            states = [[f.enabled for f in s.features if f.name == "baubles"][0]
+                      for s in (first, second)]
+            self.assertEqual(states, [True, False])
+            self.assertFalse(first.running)
+            self.assertTrue(second.running)
+            bot.stop()
+            second.thread.join(1)
+            self.assertFalse(second.running)
+
+
+if __name__ == "__main__":
+    unittest.main()

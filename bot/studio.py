@@ -1,0 +1,409 @@
+"""What the window can do. Every public method of Studio is one request from the page.
+
+It works on the same files you can edit by hand: macros/*.json and templates/*/*.png.
+"""
+import collections
+import re
+import shutil
+import tempfile
+import threading
+import time
+from fnmatch import fnmatchcase
+from pathlib import Path
+
+from . import capture, config, finder, macros, vision
+from .collect import Collector
+from .config import ConfigError
+from .device import Device
+from .engine import Engine, Session
+from .features.base import DETECTORS
+from .record import Recorder, Shots
+from .rehearse import boxes, preview, rehearse
+
+TRASH = config.ROOT / ".trash"
+
+
+def picture_path(name):
+    if not isinstance(name, str) or not capture.valid_name(name):
+        raise ConfigError("Use only letters, numbers, _ and - in picture names")
+    return vision.TEMPLATES / f"{name}.png"
+
+
+def macro_path(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[\w-]+", name) or name == "never":
+        raise ConfigError("Use only letters, numbers, _ and - in the name")
+    return macros.FOLDER / f"{name}.json"
+
+
+def walk(value, change):
+    """A copy of some JSON, with change() done to every text in it."""
+    if isinstance(value, dict):
+        return {k: v if k == "note" else walk(v, change) for k, v in value.items()}
+    if isinstance(value, list):
+        return [walk(v, change) for v in value]
+    return change(value) if isinstance(value, str) else value
+
+
+class Studio:
+    def __init__(self):
+        self.lines = collections.deque(maxlen=500)
+        self.line_count = 0
+        self.lock = threading.RLock()
+        self.engine = Engine(self.log)
+        self.shots, self.times, self.shots_id = Shots(), [], 0
+        self.recorder = None
+        self.revision = 0     # goes up when files changed, so the page reads them again
+        self.stale = False    # changed since the bot was started
+        self.deleted = {}     # what Undo can bring back
+
+    def log(self, text):
+        with self.lock:
+            self.line_count += 1
+            self.lines.append({"id": self.line_count, "time": time.strftime("%H:%M:%S"),
+                               "text": str(text)})
+
+    def changed(self):
+        self.revision += 1
+        self.stale = self.engine.running
+
+    # What there is
+
+    def pulse(self):
+        """The small things that change all the time."""
+        session, recorder = self.engine.session, self.recorder
+        running = self.engine.running
+        return {"running": running, "stale": running and self.stale, "revision": self.revision,
+                "off": [f.name for f in session.features if not f.enabled] if running else [],
+                "recording": bool(recorder and recorder.running),
+                "recorded": len(recorder.shots) if recorder else 0,
+                "shots": {"id": self.shots_id, "count": len(self.shots)}}
+
+    def state(self):
+        """Everything, fresh from the files."""
+        session = Session(lambda _text: None)
+        items = []
+        settings = session.data["features"]
+        for feature in session.features:
+            path = macros.FOLDER / f"{feature.name}.json"
+            is_macro = isinstance(feature, macros.Macro)
+            data = config.read_json(path) if is_macro else None
+            items.append({"name": feature.name, "data": data, "parent": feature.parent,
+                          "kind": "code" if not is_macro else
+                          "collect" if "collect" in data else "steps",
+                          "about": None if is_macro else (type(feature).__doc__ or ""),
+                          "enabled": settings.get(feature.name, {}).get(
+                              "enabled", (data or {}).get("enabled", False))})
+        for name, error in session.broken.items():
+            items.append({"name": name, "kind": "broken", "error": error, "enabled": False,
+                          "data": None, "parent": None})
+        return {"items": items, "pictures": self._pictures(), "dry_run": session.device.dry_run,
+                "welcome": session.data.get("welcome", True),
+                "checks": {name: (f.__doc__ or "").strip() for name, f in DETECTORS.items()}}
+
+    def _pictures(self):
+        found = []
+        for path in sorted(vision.TEMPLATES.glob("*/*.png")):
+            picture = {"name": f"{path.parent.name}/{path.stem}", "info": {}, "error": None,
+                       "version": path.stat().st_mtime_ns // 1000000}
+            try:
+                template = vision.Template(path)
+                picture["info"] = template.info
+                picture["size"] = [template.img.shape[1], template.img.shape[0]]
+            except ConfigError as error:
+                picture["error"] = str(error)
+            found.append(picture)
+        return found
+
+    # Running
+
+    def start(self):
+        self.engine.start()
+        self.stale = False
+        self.revision += 1
+
+    def stop(self):
+        self.engine.stop()
+
+    def switch(self, name, on):
+        on = bool(on)
+        if self.engine.running:
+            for feature in self.engine.session.features:
+                if feature.name == name:
+                    if on:
+                        feature.start()
+                    feature.enabled = on
+        config.save_local({"features": {name: {"enabled": on}}})
+        self.revision += 1
+
+    def set_dry_run(self, on):
+        on = bool(on)
+        if self.engine.running:
+            self.engine.session.device.dry_run = on
+        config.save_local({"dry_run": on})
+        self.log("practice: nothing gets tapped" if on else "real taps are on")
+        self.revision += 1
+
+    # Screenshots
+
+    def record(self):
+        if self.recorder and self.recorder.running:
+            raise ConfigError("Already recording")
+        self.recorder = Recorder(self.log)
+
+    def stop_recording(self):
+        recorder = self.recorder
+        if not recorder:
+            return
+        recorder.stop()
+        recorder.thread.join(20)
+        self.recorder = None
+        if len(recorder.shots):
+            self._use(recorder.shots, recorder.times)
+        elif recorder.error:
+            raise ConfigError(str(recorder.error))
+
+    def _use(self, shots, times):
+        with self.lock:
+            self.shots, self.times = shots, times
+            self.shots_id += 1
+
+    def snap(self):
+        """One screenshot, right now."""
+        device = Device(config.load(), self.log)
+        device.connect()
+        img = device.screen()
+        self._use(Shots([img]), [time.monotonic()])
+        return {"game": device.game_in_front()}
+
+    def look(self):
+        """One screenshot, and which pictures are on it."""
+        result = self.snap()
+        found = [{"name": template.name, "boxes": boxes(hits), "score": best}
+                 for template, hits, best in capture.look(self.shots[0], self.log)]
+        return {**result, "found": found}
+
+    def _shot(self, index):
+        if not 0 <= index < len(self.shots):
+            raise ConfigError("Take a screenshot or record first")
+        return self.shots[index]
+
+    # Pictures
+
+    def find_icons(self):
+        """The icons in the recording, new ones and ones there is a picture of already."""
+        with self.lock:
+            shots, times, number = self.shots, self.times, self.shots_id
+        if not len(shots):
+            raise ConfigError("Take a screenshot or record first")
+        height, width = shots[0].shape[:2]
+        found = finder.find(shots, times, list(vision.load_all(self.log)))
+        return {"id": number, "size": [width, height], "icons": [
+            {"kind": i.kind, "shot": i.shot, "box": [int(v) for v in i.box],
+             "count": i.count, "known": i.known} for i in found]}
+
+    def save_icons(self, recording, icons):
+        """Saves several pieces of the recording as pictures, or none if one is wrong."""
+        with self.lock:
+            if recording != self.shots_id:
+                raise ConfigError("There is a new recording by now. Look for icons again")
+            names = [icon["name"] for icon in icons]
+            for name in names:
+                if picture_path(name).exists() or names.count(name) > 1:
+                    raise ConfigError(f"There already is a picture called {name}")
+            for icon in icons:
+                capture.cut(self._shot(icon["shot"]), icon["box"])  # complains if it is no good
+            for icon in icons:
+                name = icon["name"]
+                capture.save(self._shot(icon["shot"]), icon["box"], name,
+                             icon.get("anywhere", False) or name.startswith("never/"))
+            self.changed()
+        return {"names": names}
+
+    def welcome_done(self):
+        """Do not offer the first setup again on this machine."""
+        config.save_local({"welcome": False})
+        self.revision += 1
+
+    def inspect(self, shot, box, anywhere=False):
+        """Would this piece work well as a picture?"""
+        img = self._shot(shot)
+        piece, info = capture.cut(img, [int(n) for n in box], anywhere)
+        template = vision.Template(Path("new/picture.png"), piece, info)
+        others = range(0, len(self.shots), max(1, len(self.shots) // 12))
+        return {"places": boxes(vision.find(img, template)),
+                "seen": sum(bool(vision.find(self.shots[i], template)) for i in others),
+                "looked": len(others)}
+
+    def save_picture(self, name, shot, box, anywhere=False, replace=False):
+        path = picture_path(name)
+        with self.lock:
+            if path.exists() and not replace:
+                raise ConfigError(f"There already is a picture called {name}")
+            capture.save(self._shot(shot), [int(n) for n in box], name,
+                         anywhere or name.startswith("never/"))
+            self.changed()
+
+    def set_picture(self, name, values):
+        """Change how a picture is recognised. None takes a setting away."""
+        side = picture_path(name).with_suffix(".json")
+        allowed = {"area", "threshold", "colour", "offset", "blocks"}
+        if set(values) - allowed:
+            raise ConfigError("Unknown picture setting")
+        with self.lock:
+            info = {**(config.read_json(side) if side.exists() else {}), **values}
+            config.write_json(side, {k: v for k, v in info.items() if v is not None})
+            self.changed()
+
+    def _files(self):
+        """All macro files that can be read, as (path, data)."""
+        for path in sorted(macros.FOLDER.glob("*.json")):
+            try:
+                yield path, config.read_json(path)
+            except ConfigError:
+                pass  # shown as broken in the list
+
+    def rename_picture(self, name, new):
+        old_path, new_path = picture_path(name), picture_path(new)
+        with self.lock:
+            if not old_path.exists():
+                raise ConfigError(f"There is no picture {name}")
+            if new_path.exists():
+                raise ConfigError(f"There already is a picture called {new}")
+            if (name.split("/")[0] == "never") != (new.split("/")[0] == "never"):
+                raise ConfigError("Never-tap pictures cannot be turned into normal ones, "
+                                  "or the other way around. Make a new picture instead")
+            edits = []
+            for path, data in self._files():
+                def swap(text):
+                    if text == name:
+                        return new
+                    if "*" in text and fnmatchcase(name, text) and not fnmatchcase(new, text):
+                        raise ConfigError(f'{path.stem} uses every picture called "{text}", '
+                                          "so the new name must fit that too")
+                    return text
+                edited = walk(data, swap)
+                if edited != data:
+                    edits.append((path, edited))
+            new_path.parent.mkdir(parents=True, exist_ok=True)
+            old_path.rename(new_path)
+            if old_path.with_suffix(".json").exists():
+                old_path.with_suffix(".json").rename(new_path.with_suffix(".json"))
+            for path, edited in edits:
+                config.write_json(path, edited)
+            self.changed()
+
+    def delete_picture(self, name):
+        path = picture_path(name)
+        with self.lock:
+            undo = self._throw_away([path, path.with_suffix(".json")])
+            self.changed()
+        return {"undo": undo}
+
+    def _throw_away(self, paths, settings=None):
+        """Moves files to .trash, where Undo finds them."""
+        key = f"{time.time_ns()}"
+        moved = []
+        for path in paths:
+            if path.exists():
+                target = TRASH / key / path.parent.name / path.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(path), str(target))
+                moved.append((path, target))
+        self.deleted[key] = (moved, settings)
+        return key
+
+    def undo(self, key):
+        with self.lock:
+            moved, settings = self.deleted.get(key, ([], None))
+            if any(path.exists() for path, _ in moved):
+                raise ConfigError("Something with that name exists again, so it stays deleted")
+            self.deleted.pop(key, None)
+            for path, target in moved:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(target), str(path))
+            if settings:
+                config.save_local({"features": settings})
+            self.changed()
+
+    # Macros and collectors
+
+    def _build(self, name, data):
+        """The real thing from unsaved data. Complains if something is wrong."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / f"{name}.json"
+            config.write_json(path, data)
+            kind = Collector if "collect" in data else macros.Macro
+            return kind(path, None, {}, self.log, config.load().get("safety", {}))
+
+    def test(self, name, data):
+        """Tries it on the recording. Nothing gets tapped."""
+        macro_path(name)
+        if not len(self.shots):
+            raise ConfigError("Record first, then there is something to test on")
+        thing, shots, times = self._build(name, data), self.shots, self.times
+        if "collect" in data:
+            return {"results": preview(thing, times, shots)}
+        return {"results": rehearse(thing, shots)}
+
+    def save_macro(self, name, data, old=None):
+        """old: the name it had when it was opened, None for a new one."""
+        path = macro_path(name)
+        data = dict(data)
+        with self.lock:
+            session = Session(lambda _text: None)
+            taken = {f.name for f in session.features} | {p.stem for p in
+                                                         macros.FOLDER.glob("*.json")}
+            if name != old and name in taken:
+                raise ConfigError(f"There already is something called {name}")
+            old_path = macro_path(old) if old else None
+            before = config.read_json(old_path) if old_path and old_path.exists() else {}
+            if "steps" in data and not data.get("when") and (not before or before.get("when")):
+                raise ConfigError("Pick its screen first, so it cannot start in the wrong place")
+            if data.get("under") in (name, old):
+                data.pop("under", None)
+            every = data.get("every", 60)
+            if isinstance(every, bool) or not isinstance(every, (int, float)) or every <= 0:
+                raise ConfigError("How often must be a number above 0")
+            # Room for every repeat, so a scroll does not use up the limit.
+            needed = sum(s.get("repeat", 1) for s in data.get("steps", [])
+                         if "tap" in s or "swipe" in s)
+            if needed > data.get("max_taps", 10):
+                data["max_taps"] = needed
+            self._build(name, data)
+            if not old:
+                data["enabled"] = False
+            config.write_json(path, data)
+            if old and old != name:
+                self._follow_rename(old, name)
+                old_path.unlink()
+            self.changed()
+
+    def _follow_rename(self, old, name):
+        for path, data in self._files():
+            if data.get("under") == old:
+                config.write_json(path, {**data, "under": name})
+        local = config.read_json(config.LOCAL) if config.LOCAL.exists() else {}
+        features = local.get("features", {})
+        if old in features:
+            features[name] = features.pop(old)
+            config.write_json(config.LOCAL, local)
+
+    def delete_macro(self, name):
+        path = macro_path(name)
+        with self.lock:
+            for other, data in self._files():
+                if data.get("under") == name:
+                    raise ConfigError(f"{other.stem} only runs while {name} is on. "
+                                      "Change that first")
+            # Forget its switch too, or a new one with this name would start switched on.
+            local = config.read_json(config.LOCAL) if config.LOCAL.exists() else {}
+            setting = local.get("features", {}).pop(name, None)
+            if setting is not None:
+                config.write_json(config.LOCAL, local)
+            undo = self._throw_away([path], {name: setting} if setting is not None else None)
+            self.changed()
+            if self.engine.running:  # gone means gone, also in the run that is going on
+                for feature in self.engine.session.features:
+                    if feature.name == name:
+                        feature.enabled = False
+        return {"undo": undo}
