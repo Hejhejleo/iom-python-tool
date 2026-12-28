@@ -98,7 +98,7 @@ export function editor(page, options) {
         h('h3', null, head), h('p.soft.small', null, text));
       return h('div.stack', null, h('h2', null, 'Add a step'), h('div.choices', null,
         choice('Tap a button', 'Presses something it sees.', tap),
-        choice('Wait for something', 'Goes on once it shows up.', wait),
+        choice('Wait for one of these', 'Goes on as soon as one of your pictures shows up.', wait),
         choice('Scroll to something', 'Scrolls a list until it finds it.', scroll),
         choice('Pause', 'Waits a few seconds.', () => insert({ wait: 2 }))),
       h('div.row', { style: 'justify-content: flex-end' }, button('Cancel', () => close())));
@@ -118,7 +118,16 @@ export function editor(page, options) {
       tick('Go on if it is not there', Boolean(step.optional), (on) => put(step, 'optional', on || null)),
       tick('Any colour will do', step.colour === false, (on) => put(step, 'colour', on ? false : null)));
     } else if (step.wait_for) {
-      parts.push(field('What to wait for', slot(step, 'wait_for', 'Click what to wait for', { base: 'label' })),
+      const next = data.steps[data.steps.indexOf(step) + 1];
+      const tapped = String(list(next?.tap)) === String(list(step.wait_for));
+      parts.push(field('Wait for one of', slot(step, 'wait_for', 'Click what to wait for', { base: 'label' }),
+        'It goes on as soon as one of them shows. Add as many as you like.'),
+      field('And then', tapped ? h('span', null, 'Taps the one that showed up, in the next step')
+        : h('div.row', null, h('span', null, 'Goes on to the next step'),
+          button('Tap it first', () => {
+            data.steps.splice(data.steps.indexOf(step) + 1, 0, { tap: structuredClone(step.wait_for) });
+            edited();
+          }, '', { title: 'Adds a step that taps the one that showed up' }))),
         field('At most', h('div.row', null, number(step, 'timeout', 5), 'seconds')),
         tick('Go on if it does not show up', Boolean(step.optional), (on) => put(step, 'optional', on || null)));
     } else if (step.swipe) {

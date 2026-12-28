@@ -55,7 +55,9 @@ def _wait(macro, step, shots, start):
     found = _later(macro, shots, start, step["wait_for"])
     if found is None:
         return start, result(None, bool(step.get("optional")), "Never shows up in the pictures")
-    return found, result(None, True, f"Shows up in picture {found + 1}", found)
+    seen = [n for n in macro.showing(shots[found], step["wait_for"]) if not n.startswith("@")]
+    return found, result(None, True, f"Shows up in picture {found + 1}", found,
+                         good=boxes(macro.hits(shots[found], seen)))
 
 
 def _swipe(macro, step, shots, start):

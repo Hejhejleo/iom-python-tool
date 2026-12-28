@@ -127,7 +127,8 @@ export function sentence(step) {
     if (step.then_see) say.push('. Then ', either(step.then_see), ' must appear');
     if (step.then_gone) say.push('. Then ', either(step.then_gone), ' must be gone');
   } else if (step.wait_for) {
-    say.push('Wait for ', either(step.wait_for), `, at most ${step.timeout ?? 5} seconds`);
+    say.push('Wait until ', either(step.wait_for), ` shows, at most ${step.timeout ?? 5} seconds`);
+    if (step.optional) say.push(', then go on anyway');
   } else if (step.swipe) {
     const [x1, y1, x2, y2] = step.swipe;
     const way = Math.abs(x2 - x1) > Math.abs(y2 - y1) ? (x2 > x1 ? 'left' : 'right') : (y2 > y1 ? 'up' : 'down');

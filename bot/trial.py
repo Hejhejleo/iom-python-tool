@@ -170,8 +170,10 @@ class Followed:
             return
         img, passed = self.device.last, time.monotonic() - since
         if "wait_for" in step:
-            if self.sees(img, step["wait_for"]):
-                self.note(True, f"{either(step['wait_for'])} showed up after {passed:.1f} s", img)
+            seen = self.showing(img, step["wait_for"])
+            if seen:
+                self.note(True, f"{' and '.join(map(pretty, seen))} showed up after {passed:.1f} s", img,
+                          good=boxes(self.hits(img, [n for n in seen if not n.startswith("@")])))
             else:
                 self.note(None, f"{either(step['wait_for'])} did not show up, so it goes on", img)
         elif "swipe" in step and "unless" in step:

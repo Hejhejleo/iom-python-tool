@@ -290,6 +290,23 @@ class TrialTest(FolderTest):
         self.assertIn("Not needed, Shop › title is showing already", self.texts())
         self.assertRegex(self.texts()[-1], "claim showed up after 0")
 
+    def test_waits_for_one_of_several(self):
+        self.image("shop/other", icon(RED, 5))
+        both, step = ["shop/other", "shop/claim"], {"wait": 0.01}
+        dev = self.Phone(self.after)
+
+        def appears(_seconds):  # by itself, while the bot waits
+            dev.screens = [self.shop]
+        dev.wait = appears
+        end = self.run_on(dev, {"wait_for": both}, {"tap": both, **step})
+        self.assertEqual((end, len(dev.sent)), ("done", 1))
+        self.assertRegex(self.texts()[1], "^Shop › claim showed up after")
+        self.assertEqual(self.events[1]["good"], [[100, 600, 48, 48]])
+        self.assertIn("test: shop/claim showed up", dev.lines)
+        end = self.run_on(self.Phone(self.after), {"wait_for": both, "timeout": 0.05}, {"tap": both})
+        self.assertEqual(end, "failed")
+        self.assertIn("Shop › other or Shop › claim did not appear", self.texts()[-1])
+
     def test_asks_first(self):
         asked = []
         dev = self.Phone(self.shop, self.after)

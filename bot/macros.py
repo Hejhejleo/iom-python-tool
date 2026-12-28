@@ -83,6 +83,7 @@ class Macro(Feature):
         self.max_taps = data.get("max_taps", safety.get("max_taps_per_run", 10))
         self.max_strikes = safety.get("strikes", 3)
         self.strikes = self.taps = 0
+        self.looked = None  # the last screenshot while waiting for something
         self.templates = {}
         self.steps = data.get("steps") or []
         self.collect = data.get("collect")
@@ -140,6 +141,10 @@ class Macro(Feature):
     def sees(self, img, wanted):
         return any(DETECTORS[n](img) if n.startswith("@") else self.hits(img, [n])
                    for n in names(wanted))
+
+    def showing(self, img, wanted):
+        """Which of these are on the screen."""
+        return [n for n in names(wanted) if self.sees(img, n)]
 
     def right_screen(self, img):
         return not (self.menu and not self.sees(img, self.menu)
@@ -223,7 +228,10 @@ class Macro(Feature):
             if not self._until(step["wait_for"], True, step.get("timeout", 5)):
                 if step.get("optional"):
                     return
-                raise Failed(f"{step['wait_for']} did not appear")
+                raise Failed(f"{' or '.join(names(step['wait_for']))} did not appear")
+            if len(names(step["wait_for"])) > 1:  # say which one it was
+                seen = self.showing(self.looked, step["wait_for"])
+                self.log(f"{self.name}: {' and '.join(seen)} showed up")
         elif "swipe" in step:
             # Repeats until "if" or "unless" says it is far enough.
             stuck = 0
@@ -302,7 +310,8 @@ class Macro(Feature):
     def _until(self, wanted, visible, timeout):
         end = time.monotonic() + timeout
         while True:
-            if self.sees(self.device.screen(), wanted) == visible:
+            self.looked = self.device.screen()
+            if self.sees(self.looked, wanted) == visible:
                 return True
             if time.monotonic() >= end:
                 return False

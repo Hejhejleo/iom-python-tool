@@ -130,7 +130,7 @@ Names starting with `@` are checks written in Python.
 | Step | |
 |---|---|
 | `tap` | tap this image. Not there? The macro ends |
-| `wait_for` | wait until this image is there |
+| `wait_for` | wait until this image is there, or one of these: `["shop/a", "shop/b"]`. At most `timeout` seconds (5) |
 | `swipe` | `[x1, y1, x2, y2]`, each 0 to 1. Needs `when` or `if`. With `repeat` and `unless` it scrolls until something is found |
 | `wait` | seconds to wait, alone or after a tap (1) |
 | `if`, `unless` | skip the step if this is not / is on screen |
