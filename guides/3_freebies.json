@@ -1,0 +1,25 @@
+{
+  "title": "Claim the freebies",
+  "about": "Opens the shop, scrolls to the free pack, claims it and closes the shop.",
+  "name": "freebies",
+  "record": "Do this when there is something to claim. Press Record, open the shop, scroll slowly to the free pack, claim it, close the shop and stop the recording.",
+  "ask": [
+    {"key": "open", "ask": "Click the button that opens the shop"},
+    {"key": "shop", "ask": "Click something that only the open shop has", "help": "It must stay in place while you scroll, such as a button at the top."},
+    {"key": "claim", "anywhere": true, "ask": "Click the Claim button"},
+    {"key": "pack", "anywhere": true, "ask": "Click the name of the free pack", "help": "Then the bot knows it has scrolled far enough, also when there is nothing to claim.", "skip": "Skip"},
+    {"key": "close", "ask": "Click the button that closes the shop"},
+    {"key": "price", "kind": "never", "ask": "Click something that costs gems or money", "help": "Box only the gem or the price, not the whole button. The bot will never tap near it, in any macro.", "skip": "Skip"}
+  ],
+  "macro": {
+    "every": 300, "when": "$open",
+    "steps": [
+      {"tap": "$close", "unless": "$shop", "optional": true, "wait": 1.5, "note": "Something else may be open."},
+      {"tap": "$open", "unless": "$shop", "then_see": "$shop", "wait": 1.5},
+      {"scroll_to": ["$claim", "$pack"], "while": "$shop"},
+      {"swipe": [0.5, 0.65, 0.5, 0.45], "if": "$pack", "unless": "$claim", "wait": 0.7, "note": "The button can be just below the name."},
+      {"tap": "$claim", "repeat": 2, "optional": true, "wait": 1.5},
+      {"tap": "$close"}
+    ]
+  }
+}

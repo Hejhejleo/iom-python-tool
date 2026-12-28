@@ -12,7 +12,7 @@ import numpy as np
 from . import vision
 from .collect import FALL_SPEED, Spinning, screen_scale
 
-WIDTH = 480                 # screenshots are shrunk to this, for speed
+SIZE = 1 / 3                # screenshots are shrunk to this part of a phone's, for speed
 SMALLEST, BIGGEST = 21, 100  # sides of an icon in those pixels
 LOOKS = ((75, 28), (75, 45), (41, 34))  # size of the surroundings, how much it must differ
 APART = 0.5                 # seconds between screenshots when looking for falling things
@@ -40,8 +40,12 @@ class Icon:
     places: set = field(default_factory=set)
 
 
+def _scale(img):
+    return SIZE / vision.game_scale(img)
+
+
 def _shrunk(img):
-    scale = WIDTH / img.shape[1]
+    scale = _scale(img)
     small = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
     return cv2.cvtColor(small, cv2.COLOR_BGR2LAB)
 
@@ -59,7 +63,7 @@ def _pieces(difference, least, tidy=3):
 
 
 def _full_size(box, img):
-    return tuple(round(v * img.shape[1] / WIDTH) for v in box)
+    return tuple(round(v / _scale(img)) for v in box)
 
 
 def standing_out(img):
@@ -126,7 +130,7 @@ def staying(shots):
     before = []
     for index in range(len(shots)):
         img, current = shots[index], []
-        near = img.shape[1] / 100
+        near = 14 * vision.game_scale(img)
         for box in standing_out(img):
             x, y = _middle(box)
             thing = Thing(box, _look(img, box), index)
@@ -153,7 +157,7 @@ def falling(shots, times):
         return
     times = [times[i] for i in picked]
     small = [_shrunk(shots[i]) for i in picked]
-    slow, fast = (v * screen_scale(shots[0]) * WIDTH / shots[0].shape[1] for v in FALL_SPEED)
+    slow, fast = (v * screen_scale(shots[0]) * _scale(shots[0]) for v in FALL_SPEED)
     before = []  # (box, how long it has been falling, speed, the boxes so far)
     for index, colours in enumerate(small):
         # What was here neither before nor after has moved.
@@ -253,7 +257,8 @@ def find(shots, times, pictures):
         else:
             icons.append(Icon("falling", thing.shot, thing.box, thing.look))
     for thing in staying(shots):
-        spot = (thing.box[0] // 40, thing.box[1] // 40)
+        side = max(1, round(28 * vision.game_scale(shots[thing.shot])))
+        spot = (thing.box[0] // side, thing.box[1] // side)
         same = next((i for i in icons if i.kind == "still" and _same_size(i.box, thing.box)
                      and alike(i.look, thing.look)), None)
         if same:

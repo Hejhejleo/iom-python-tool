@@ -2,7 +2,11 @@
 
 Results are plain dictionaries with positions in screenshot pixels, for the window to draw.
 """
+from concurrent.futures import ThreadPoolExecutor
+
 from .macros import names
+
+TOGETHER = 4  # screenshots looked at side by side, more would take a lot of memory
 
 
 def boxes(hits):
@@ -23,7 +27,8 @@ def rehearse(macro, shots):
     try:
         for number, step in enumerate(macro.steps):
             if "tap" in step:
-                at, outcome = _tap(macro, step, shots, at)
+                following = next((s for s in macro.steps[number + 1:] if "tap" in s), None)
+                at, outcome = _tap(macro, step, shots, at, following)
             elif "swipe" in step:
                 at, outcome = _swipe(macro, step, shots, at)
             else:
@@ -54,6 +59,9 @@ def _wait(macro, step, shots, start):
 
 
 def _swipe(macro, step, shots, start):
+    if "if" in step:  # right after a tap, its screen may still be opening
+        opened = _later(macro, shots, start, step["if"])
+        start = start if opened is None else opened
     img = shots[start]
     if not macro.applies(step, img):
         return start, result(None, True, "No scrolling needed", start)
@@ -66,12 +74,19 @@ def _swipe(macro, step, shots, start):
     if found is None:
         return start, result(None, True, "Scrolls, but what it looks for is in no later picture",
                              start, arrow=arrow)
+    if "if" in step and not macro.sees(shots[found], step["if"]):
+        return start, result(None, False, "What must stay in place while scrolling is gone in "
+                             f"picture {found + 1}. Pick something else for it", found)
     return found, result(None, True, f"Scrolls until picture {found + 1}", start, arrow=arrow)
 
 
-def _tap(macro, step, shots, start):
-    problem, applied = None, False
-    for index in range(start, len(shots)):
+def _tap(macro, step, shots, start, following=None):
+    problem, applied, last = None, False, len(shots) - 1
+    if step.get("optional") and following:
+        # The bot does not wait for it, so it must be there before the next step can go on.
+        last = next((i for i in range(start, len(shots)) if macro.applies(following, shots[i])
+                     and macro.hits(shots[i], names(following["tap"]), following)), last)
+    for index in range(start, last + 1):
         img = shots[index]
         if not macro.applies(step, img):
             continue
@@ -93,12 +108,16 @@ def _tap(macro, step, shots, start):
                                         index, bad=boxes([hit]))
             continue
         marks = {"good": boxes([hit]), "point": [x, y]}
+        after = index  # where the next step goes on
         for key, visible, text in (("then_see", True, "what must appear after it never does"),
                                    ("then_gone", False, "what must go away after it never does")):
-            if key in step and _later(macro, shots, index, step[key], visible) is None:
-                return index, result(None, False, f"Taps in picture {index + 1}, but {text}",
-                                     index, **marks)
-        return index, result(None, True, f"Taps in picture {index + 1}", index, **marks)
+            if key in step:
+                changed = _later(macro, shots, index, step[key], visible)
+                if changed is None:
+                    return index, result(None, False, f"Taps in picture {index + 1}, but {text}",
+                                         index, **marks)
+                after = max(after, changed)
+        return after, result(None, True, f"Taps in picture {index + 1}", index, **marks)
     optional = bool(step.get("optional"))
     if problem:
         return start, {**problem, "ok": optional}
@@ -109,16 +128,24 @@ def _tap(macro, step, shots, start):
 
 def preview(collector, times, shots):
     """What a collector would tap, one result per screenshot."""
-    results = []
-    collector.start()
-    for index, now in enumerate(times):
+    def look(index):
         img = shots[index]
         if not collector.right_screen(img):
+            return img, None, None
+        return img, collector.no_go(img), collector.still_ones(img)
+
+    def looks():
+        with ThreadPoolExecutor(TOGETHER) as pool:
+            for first in range(0, len(times), TOGETHER):
+                yield from pool.map(look, range(first, min(first + TOGETHER, len(times))))
+
+    results = []
+    collector.start()
+    for index, (now, (img, no_go, ores)) in enumerate(zip(times, looks())):
+        if ores is None:
             collector.previous = []
             results.append(result(None, False, "Another screen, does nothing", index))
             continue
-        no_go = collector.no_go(img)
-        ores = collector.still_ones(img)
         good = [h for h in ores if not collector.forbidden(no_go, h.x, h.y, h.w, h.h)]
         falling = [f for f in collector.falling_ones(img, now)
                    if not collector.forbidden(no_go, f[0], f[1], 0, 0)]

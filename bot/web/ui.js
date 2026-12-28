@@ -132,6 +132,12 @@ export function sentence(step) {
   return h('span', null, say);
 }
 
+/** The steps that scroll to a picture: up to the top first, then down, so it works from anywhere. */
+export function scrollTo(place, goal) {
+  const same = { if: place, unless: goal, wait: 0.7 };
+  return [{ swipe: [0.5, 0.4, 0.5, 0.75], repeat: 8, ...same }, { swipe: [0.5, 0.75, 0.5, 0.45], repeat: 10, ...same }];
+}
+
 export function howOften(seconds) {
   if (seconds < 1) return 'all the time';
   if (seconds < 90) return `every ${seconds} seconds`;
@@ -147,6 +153,7 @@ export function uses(name) {
     if (!data) continue;
     const note = (value, role) => { if (list(value).some((w) => means(w, name))) found.push({ macro, role }); };
     note(data.when, 'shows it is on the right screen');
+    note(data.screen, 'shows that its menu is open');
     note(data.unless, 'shows it is not needed now');
     (data.steps || []).forEach((step, i) => {
       for (const [key, role] of Object.entries(roles)) note(step[key], `step ${i + 1}: ${role}`);

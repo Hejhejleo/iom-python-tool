@@ -2,6 +2,7 @@
 import { add, api, app, attempt, button, dialog, h, title, toast } from './ui.js';
 import { Phone, piece } from './phone.js';
 import { freeName } from './choose.js';
+import { freeItem } from './guide.js';
 
 const seconds = (group) => (group === 'event' ? 15 : 6); // things that fall take a while to show up
 const SCREENS = [['main', 'Main screen'], ['shop', 'Shop'], ['event', 'Event']];
@@ -109,7 +110,7 @@ export async function suggest(group, have, area) {
     };
     return h('div.stack', null, h('h2', null, 'What should it collect?'),
       h('p.soft', null, grid.count ? 'Tick the things to collect. The bot does not know what they are, so leave out enemies and scenery.'
-        : 'Nothing new found here. Record a little longer, or press + Pick and click it yourself.'),
+        : 'Nothing new found here. Record a little longer, or cancel and click it yourself.'),
       grid.el, h('div.row', { style: 'justify-content: flex-end' }, button('Cancel', () => close()),
         button('Collect these', use, 'main', { disabled: !grid.count })));
   }, true);
@@ -233,12 +234,6 @@ export function icons(page) {
       app.go('editor', { name: freeItem(`${group}_things`), kind: 'collect', add: { still: names('still'), falling: names('falling') } });
     } else { group = ''; draw(); }
   }
-
-  const freeItem = (base) => {
-    let name = base;
-    for (let n = 2; app.state.items.some((i) => i.name === name); n += 1) name = `${base}_${n}`;
-    return name;
-  };
 
   function draw() {
     const count = (name) => app.state.pictures.filter((p) => p.name.startsWith(`${name}/`)).length;

@@ -6,3 +6,9 @@ config.local.json
 *.zip
 .trash/
 .window.json
+# What you make yourself
+/macros/
+/templates/*
+!/templates/never/
+/templates/never/*
+!/templates/never/gem_price.*

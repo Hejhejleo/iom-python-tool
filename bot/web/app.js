@@ -4,10 +4,12 @@ import { home, drawLog } from './home.js';
 import { pictures } from './pictures.js';
 import { editor } from './editor.js';
 import { icons } from './icons.js';
+import { guidePage } from './guide.js';
+import { connect } from './connect.js';
 
 const top = document.getElementById('top');
 const page = document.getElementById('page');
-const PAGES = { home, pictures, editor, icons };
+const PAGES = { home, pictures, editor, icons, guide: guidePage };
 let current = { name: 'home' };
 let view = null; // what the page gave back: {changed, pulse, leave}
 
@@ -41,7 +43,7 @@ async function setLive(live) {
 
 function drawTop() {
   if (!app.state) return;
-  const { running } = app.pulse;
+  const { running, device } = app.pulse;
   const practice = app.state.dry_run;
   const link = (name, text) => h('button', {
     type: 'button', onclick: () => go(name), 'aria-current': current.name === name ? 'page' : null }, text);
@@ -53,6 +55,8 @@ function drawTop() {
     h('div.row', null, h('img', { src: 'icon.svg', alt: '' }), h('b', null, 'Obelisk Bot')),
     h('nav', null, link('home', 'Bot'), link('pictures', 'Pictures')),
     h('span.grow'),
+    button(device ? device.name : 'Connect', connect, device ? 'quiet' : '', { disabled: running,
+      title: device ? `Connected to ${device.serial}. Press to look again` : 'Find your phone or emulator' }),
     h('span.status', null, h(`span.dot${running ? '.on' : ''}`),
       running ? (practice ? 'Running, practice only' : 'Running, tapping for real') : 'Stopped'),
     h('div.segments', { role: 'group', 'aria-label': 'Tapping' },

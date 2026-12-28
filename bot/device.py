@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from .config import ConfigError
-from .connection import call, find_adb, find_device
+from .connection import call, describe, find_adb, find_device
 
 
 class Stopped(Exception):
@@ -18,6 +18,8 @@ class Stopped(Exception):
 
 
 class Device:
+    link = None  # the device that was reached last, for the window: {"serial", "name"}
+
     def __init__(self, data, log=print):
         self.data, self.log = data, log
         self.game = data["game"]
@@ -29,13 +31,20 @@ class Device:
         self.front, self.front_at = False, float("-inf")
 
     def _run(self, *args):
-        return call(self.adb, "-s", self.serial, *args)
+        try:
+            return call(self.adb, "-s", self.serial, *args)
+        except RuntimeError as error:
+            if re.search(r"device .*(not found|offline)|no devices", str(error)):
+                Device.link = None
+            raise
 
     def connect(self):
+        Device.link = None
         self.adb = find_adb(self.data["adb"])
         self.serial = find_device(self.adb, self.game, self.data["device"])
         self._find_display()
-        self.log(f"connected to {self.serial}")
+        Device.link = {"serial": self.serial, "name": describe(self.adb, self.serial)}
+        self.log(f"connected to {Device.link['name']}")
 
     def _find_display(self):
         # Taps and screenshots use different numbers for the same display.

@@ -1,0 +1,14 @@
+{
+  "title": "Press a button when it shows",
+  "about": "For popups, rewards and other single buttons.",
+  "name": "button",
+  "record": "Press Record, let the button show up, press it, and stop the recording.",
+  "ask": [
+    {"key": "button", "ask": "Click the button to press"},
+    {"key": "next", "ask": "Click what to press after that", "help": "For example OK or Close, if something opens.", "skip": "Nothing"}
+  ],
+  "macro": {
+    "every": 10, "when": "$button",
+    "steps": [{"tap": "$button"}, {"tap": "$next", "optional": true}]
+  }
+}

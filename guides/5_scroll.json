@@ -1,0 +1,14 @@
+{
+  "title": "Scroll to something and press it",
+  "about": "Goes through a list until it finds what you want, then presses it.",
+  "name": "scroll",
+  "record": "Open the screen with the list. Press Record, scroll slowly until you see what you want, press it, and stop the recording.",
+  "ask": [
+    {"key": "place", "ask": "Click something that stays in place while you scroll", "help": "Such as the title of the screen. The bot only scrolls while this shows."},
+    {"key": "goal", "anywhere": true, "ask": "Click what to scroll to", "help": "The bot presses this once it finds it."}
+  ],
+  "macro": {
+    "every": 60, "when": "$place",
+    "steps": [{"scroll_to": "$goal", "while": "$place"}, {"tap": "$goal"}]
+  }
+}

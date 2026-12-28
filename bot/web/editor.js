@@ -1,5 +1,5 @@
 // Making and changing a macro or a collector.
-import { add, api, app, attempt, button, confirm, dialog, h, list, pic, sentence, toast } from './ui.js';
+import { add, api, app, attempt, button, confirm, dialog, h, list, pic, scrollTo, sentence, toast } from './ui.js';
 import { choose } from './choose.js';
 import { suggest } from './icons.js';
 import { Phone } from './phone.js';
@@ -15,13 +15,14 @@ export function editor(page, options) {
   const data = item ? structuredClone(item.data)
     : options.kind === 'collect' ? { every: 0.1, collect: {} } : { every: 60, steps: [] };
   const collects = Boolean(data.collect);
-  if (!item && collects && app.state.items.some((i) => i.name === 'event')) data.under = 'event';
+  if (!item && options.under) data.under = options.under;
   let name = options.name;
   let saved = JSON.stringify([name, data]);
   for (const kind of ['still', 'falling']) { // brought along from Add icons
     if (options.add?.[kind]?.length) data.collect[kind] = options.add[kind];
   }
   if (options.add?.steps) data.steps = options.add.steps.map((tap) => ({ tap }));
+  if (data.steps?.length && !data.when && !data.under && !item) data.when = data.steps[0].tap;
   let results = null; // of the last Test
   let chosen = null;  // number of the open step
 
@@ -39,6 +40,7 @@ export function editor(page, options) {
     const one = results?.find((r) => r.shot === phone.index);
     resultLine.textContent = one ? `Picture ${phone.index + 1}: ${one.text}` : '';
   };
+  const insideMenu = () => Boolean(app.state.items.find((i) => i.name === data.under)?.data?.screen);
   const unsaved = () => JSON.stringify([name, data]) !== saved;
   const edited = () => { results = null; draw(); phone.paint(); };
   const group = () => (/^[\p{L}\p{N}_-]+$/u.test(name) && name !== 'never' ? name : 'pictures');
@@ -69,6 +71,8 @@ export function editor(page, options) {
 
   function insert(...steps) {
     const at = chosen === null ? data.steps.length : chosen + 1;
+    // Whatever it starts with shows that it is on the right screen.
+    if (!data.when && !data.under && at === 0) put(data, 'when', steps[0].if ?? steps[0].tap);
     data.steps.splice(at, 0, ...steps);
     chosen = at + steps.length - 1;
     edited();
@@ -79,12 +83,10 @@ export function editor(page, options) {
       (n) => insert({ tap: n }));
     const wait = () => choose(phone, 'Click what to wait for', () => ({ group: group(), base: 'wait_for' }),
       (n) => insert({ wait_for: n, timeout: 10 }));
-    const scroll = () => choose(phone, 'First: click something only the scrolling screen has, such as its title',
+    const scroll = () => choose(phone, '1 of 2: click something that stays in place while you scroll, such as a title',
       () => ({ group: group(), base: 'place' }), (place) => {
-        choose(phone, 'Now: click what to scroll to', () => ({ group: group(), base: 'goal', anywhere: true }), (goal) => {
-          // Up to the top first, then down, so it works from anywhere.
-          const same = { if: place, unless: goal, wait: 0.7 };
-          insert({ swipe: [0.5, 0.4, 0.5, 0.75], repeat: 8, ...same }, { swipe: [0.5, 0.75, 0.5, 0.45], repeat: 10, ...same });
+        choose(phone, '2 of 2: move the slider until you see what to scroll to, then click it', () => ({ group: group(), base: 'goal', anywhere: true }), (goal) => {
+          insert(...scrollTo(place, goal));
         });
       });
     dialog((close) => {
@@ -234,21 +236,26 @@ export function editor(page, options) {
     app.go('home');
   }
 
+  let more = false; // the rarely needed settings are open
   function draw() {
     const top = side.scrollTop;
     side.replaceChildren();
-    const others = app.state.items.filter((i) => i.name !== old && i.kind !== 'broken').map((i) => i.name);
+    const others = app.state.items.filter((i) => i.name !== old && (i.data?.screen || i.name === data.under)).map((i) => i.name);
     add(side, [
       h('div.row.bar', null, button('‹ Back', () => app.go('home'), 'quiet'), h('h1.grow', null, name || 'No name'),
         button('Test', test, '', { title: 'Tries it on the recording. Nothing gets tapped' }), button('Save', save, 'main')),
       h('div.card.stack', null,
         field('Name', h('input', { type: 'text', value: name, onchange: (e) => { name = e.target.value.trim().replace(/\s+/g, '_'); draw(); } })),
         field('Its screen', slot(data, 'when', 'Click something only this screen has, such as its title', { base: 'screen' }),
-          'It only works while this is showing.'),
+          insideMenu() ? `Not needed. It only runs while ${data.under} is open.` : 'It only works while this is showing.'),
         field('How often', h('div.row', null, 'every', number(data, 'every', 60), 'seconds')),
-        field('Only while this is on', h('select', { value: data.under ?? '', onchange: (e) => { put(data, 'under', e.target.value); edited(); } },
-          h('option', { value: '' }, 'Always'), others.map((n) => h('option', { value: n }, n)))),
-        (data.unless || !collects) && field('Not while this shows', slot(data, 'unless', 'Click what must not be showing', { base: 'not_if' }))),
+        (others.length > 0 || data.under) && field('Runs inside', h('select', { value: data.under ?? '', onchange: (e) => { put(data, 'under', e.target.value); edited(); } },
+          h('option', { value: '' }, 'Anywhere'), others.map((n) => h('option', { value: n }, n)))),
+        (data.unless || !collects) && h('details', { open: more || Boolean(data.unless || data.screen), ontoggle: (e) => { more = e.target.open; } },
+          h('summary.small.soft', null, 'More'), h('div.stack', { style: 'margin-top: 12px' },
+            field('Not while this shows', slot(data, 'unless', 'Click what must not be showing', { base: 'not_if' })),
+            !collects && field('Makes a menu', slot(data, 'screen', 'Click something that only shows inside the menu', { base: 'inside' }),
+              'What shows once this menu is open. Then you can put other macros inside it.')))),
       collects ? collecting() : steps(),
     ]);
     side.scrollTop = top;

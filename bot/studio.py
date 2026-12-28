@@ -11,7 +11,7 @@ import time
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import capture, config, finder, macros, pointer, vision
+from . import connection, capture, config, finder, macros, pointer, vision
 from .collect import Collector
 from .config import ConfigError
 from .device import Device
@@ -21,6 +21,7 @@ from .record import Recorder, Shots
 from .rehearse import boxes, preview, rehearse
 
 TRASH = config.ROOT / ".trash"
+GUIDES = config.ROOT / "guides"
 
 
 def picture_path(name):
@@ -74,6 +75,7 @@ class Studio:
         running = self.engine.running
         return {"running": running, "stale": running and self.stale, "revision": self.revision,
                 "off": [f.name for f in session.features if not f.enabled] if running else [],
+                "device": Device.link,
                 "recording": bool(recorder and recorder.running),
                 "recorded": len(recorder.shots) if recorder else 0,
                 "shots": {"id": self.shots_id, "count": len(self.shots)}}
@@ -97,8 +99,18 @@ class Studio:
             items.append({"name": name, "kind": "broken", "error": error, "enabled": False,
                           "data": None, "parent": None})
         return {"items": items, "pictures": self._pictures(), "dry_run": session.device.dry_run,
-                "welcome": session.data.get("welcome", True),
+                "guides": self._guides(),
                 "checks": {name: (f.__doc__ or "").strip() for name, f in DETECTORS.items()}}
+
+    def _guides(self):
+        """The questions that lead to a macro, from guides/*.json."""
+        found = []
+        for path in sorted(GUIDES.glob("*.json")):
+            try:
+                found.append({"id": path.stem, **config.read_json(path)})
+            except (ConfigError, TypeError) as error:
+                self.log(f"guide left out: {error}")
+        return found
 
     def _pictures(self):
         found = []
@@ -113,6 +125,74 @@ class Studio:
                 picture["error"] = str(error)
             found.append(picture)
         return found
+
+    # The phone or emulator
+
+    def connect(self, serial=None):
+        """Finds the device, checks that it works, and remembers it. serial: the one to use.
+
+        Gives {"device"}, or {"choices"} when the user has to choose, or {"problem", "help"}.
+        """
+        if self.engine.running or self.recorder and self.recorder.running:
+            raise ConfigError("Stop the bot first")
+        if serial is not None and not re.fullmatch(r"[\w.:-]+", str(serial)):
+            raise ConfigError("That is not an address. It looks like 127.0.0.1:16384")
+        data, found, states, problem = config.load(), [], {}, None
+        programs = connection.all_adb(data["adb"])
+        if not programs:
+            return {"problem": connection.NO_ADB, "help": []}
+        for adb in programs:
+            try:
+                if serial and ":" in serial:
+                    connection.call(adb, "connect", serial, timeout=5)
+                found, states = connection.look_everywhere(adb, data["game"])
+            except (RuntimeError, OSError) as error:
+                problem = str(error)
+                continue
+            if found:
+                break
+        wanted = serial or data["device"]
+        chosen = [d for d in found if d["serial"] == wanted]
+        if serial and not chosen:
+            return self._no_device(states, problem, f"{serial} did not answer.")
+        with_game = [d for d in found if d["game"]]
+        chosen = chosen or (with_game if len(with_game) == 1 else [])
+        if not found:
+            return self._no_device(states, problem)
+        if not chosen:
+            return {"choices": with_game or found}
+        chosen = chosen[0]
+        device = Device({**data, "adb": adb, "device": chosen["serial"]}, self.log)
+        try:
+            device.connect()
+            device.screen()
+            in_game = device.game_in_front()
+        except (ConfigError, RuntimeError) as error:
+            Device.link = None
+            others = [d for d in found if d != chosen]
+            return {"problem": f"Found {chosen['name']}, but it does not work: {error}", "help": [],
+                    "choices": others}
+        # "auto" keeps working when an address changes, so only remember a real choice.
+        only = with_game == [chosen] or found == [chosen]
+        auto = connection.all_adb()
+        config.save_local({"device": "auto" if only else chosen["serial"],
+                           "adb": "auto" if auto and adb == auto[0] else adb})
+        return {"device": Device.link, "game": chosen["game"], "in_front": in_game}
+
+    @staticmethod
+    def _no_device(states, problem, first=None):
+        if "unauthorized" in states.values():
+            return {"problem": "The phone is waiting for your OK.", "help": [
+                "Unlock it, and press Allow on the question about USB debugging.",
+                "No question? Pull out the cable and put it back."]}
+        if states:
+            return {"problem": f"Found {', '.join(states)}, but it does not answer.",
+                    "help": ["Restart the emulator, or pull out the cable and put it back."]}
+        return {"problem": first or "No phone or emulator found.", "help": [
+            "Emulator: start it, and wait until you see Android. Then look in its settings for "
+            "ADB or Android Debug Bridge, and switch it on.",
+            "Phone: switch on USB debugging in the developer options, and use a cable that can "
+            "send files.", *([f"adb said: {problem}"] if problem else [])]}
 
     # Running
 
@@ -219,11 +299,6 @@ class Studio:
             self.changed()
         return {"names": names}
 
-    def welcome_done(self):
-        """Do not offer the first setup again on this machine."""
-        config.save_local({"welcome": False})
-        self.revision += 1
-
     def point(self, shot, x, y):
         """The boxes that a click at x, y may mean, from small to big."""
         img = self._shot(shot)
@@ -233,12 +308,12 @@ class Studio:
         found, best = pointer.boxes(img, x, y)
         return {"boxes": found, "best": best}
 
-    def inspect(self, shot, box, anywhere=False):
-        """Would this piece work well as a picture?"""
+    def inspect(self, shot, box, anywhere=False, quick=False):
+        """Would this piece work well as a picture? quick: only look at its own screenshot."""
         img = self._shot(shot)
         piece, info = capture.cut(img, [int(n) for n in box], anywhere)
         template = vision.Template(Path("new/picture.png"), piece, info)
-        others = range(0, len(self.shots), max(1, len(self.shots) // 12))
+        others = [] if quick else range(0, len(self.shots), max(1, len(self.shots) // 12))
         return {"places": boxes(vision.find(img, template)),
                 "seen": sum(bool(vision.find(self.shots[i], template)) for i in others),
                 "looked": len(others)}
@@ -344,9 +419,15 @@ class Studio:
             kind = Collector if "collect" in data else macros.Macro
             return kind(path, None, {}, self.log, config.load().get("safety", {}))
 
+    @staticmethod
+    def _check_screen(data):
+        if data.get("steps") and not (data.get("when") or macros.menu_screen(data.get("under"))):
+            raise ConfigError("Pick its screen first, so it cannot start in the wrong place")
+
     def test(self, name, data):
         """Tries it on the recording. Nothing gets tapped."""
         macro_path(name)
+        self._check_screen(data)
         if not len(self.shots):
             raise ConfigError("Record first, then there is something to test on")
         thing, shots, times = self._build(name, data), self.shots, self.times
@@ -365,11 +446,11 @@ class Studio:
             if name != old and name in taken:
                 raise ConfigError(f"There already is something called {name}")
             old_path = macro_path(old) if old else None
-            before = config.read_json(old_path) if old_path and old_path.exists() else {}
-            if "steps" in data and not data.get("when") and (not before or before.get("when")):
-                raise ConfigError("Pick its screen first, so it cannot start in the wrong place")
             if data.get("under") in (name, old):
                 data.pop("under", None)
+            before = config.read_json(old_path) if old_path and old_path.exists() else {}
+            if not before or before.get("when") or before.get("under"):
+                self._check_screen(data)
             every = data.get("every", 60)
             if isinstance(every, bool) or not isinstance(every, (int, float)) or every <= 0:
                 raise ConfigError("How often must be a number above 0")
@@ -378,7 +459,10 @@ class Studio:
                          if "tap" in s or "swipe" in s)
             if needed > data.get("max_taps", 10):
                 data["max_taps"] = needed
+            if old and not data.get("screen"):
+                self._check_children(old)
             self._build(name, data)
+            path.parent.mkdir(exist_ok=True)
             if not old:
                 data["enabled"] = False
             config.write_json(path, data)
@@ -386,6 +470,13 @@ class Studio:
                 self._follow_rename(old, name)
                 old_path.unlink()
             self.changed()
+
+    def _check_children(self, name):
+        """What sits inside a menu may count on its screen."""
+        for path, data in self._files():
+            if data.get("under") == name and not data.get("when") and macros.menu_screen(name):
+                raise ConfigError(f"{path.stem} is inside it and uses its screen. "
+                                  "Take that out first")
 
     def _follow_rename(self, old, name):
         for path, data in self._files():

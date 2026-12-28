@@ -9,13 +9,5 @@
     "max_taps_per_run": 10,
     "strikes": 3
   },
-  "features": {
-    "snowflakes": {
-      "enabled": true,
-      "interval": 0.2,
-      "lead_time": 0.3,
-      "play_area": [0.14, 0.82]
-    },
-    "baubles": {"enabled": true}
-  }
+  "features": {}
 }

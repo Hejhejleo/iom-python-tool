@@ -64,6 +64,15 @@ class Template:
         return cv2.resize(self.img, None, fx=scale, fy=scale, interpolation=how)
 
 
+def game_scale(img):
+    """About how big the game draws things here. 1 is a phone screen of 1440x3120.
+
+    On a wide screen it goes by the height, as the game has to fit in there.
+    """
+    height, width = img.shape[:2]
+    return height / 3120 if width > height else width / 1440
+
+
 def too_plain(img):
     return float(img.reshape(-1, 3).std(axis=0).max()) < 5
 

@@ -1,0 +1,16 @@
+{
+  "title": "Collect ores and falling things",
+  "about": "Keeps tapping everything of a kind, such as ores, baubles or snowflakes.",
+  "name": "collect",
+  "record": "Open the screen where the things are. Press Record and watch for 15 seconds or more, until you have seen everything you want to collect. Then stop the recording.",
+  "ask": [
+    {"key": "screen", "screen": true, "ask": "Click something that only this screen has", "help": "The name of a button at the bottom is best. It only collects while this shows."},
+    {"key": "area", "kind": "area", "ask": "Draw a box around where it may tap", "help": "Leave out buttons and menus. It never taps outside this box."},
+    {"key": "still", "kind": "many", "find": true, "ask": "Click one of each thing that stays still", "help": "Ores, for example. A gold version counts as another thing.", "skip": "There are none"},
+    {"key": "falling", "kind": "many", "find": true, "ask": "Click one of each thing that falls", "help": "Snowflakes, for example. Pick a moment when you can see it well.", "skip": "There are none"}
+  ],
+  "macro": {
+    "every": 0.1, "when": "$screen",
+    "collect": {"area": "$area", "still": "$still", "falling": "$falling"}
+  }
+}

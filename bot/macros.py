@@ -1,7 +1,7 @@
 """Macros: small JSON files in macros/ that say what to tap, and when.
 
 A macro only ever taps an image it can see. Before each tap it checks that:
-  1. the macro's own screen is open ("when" / "unless")
+  1. the macro's own screen is open ("when" / "unless"), and the menu it sits in ("under")
   2. the image is there, in the right place, with the right colours
   3. there is only one of it, and no "not_like" image fits better
   4. nothing from templates/never is on or right next to it
@@ -11,13 +11,16 @@ README.md lists every option.
 import difflib
 import time
 
+import cv2
+import numpy as np
+
 from . import vision
 from .config import ROOT, ConfigError, read_json
 from .features.base import DETECTORS, Feature
 
 FOLDER = ROOT / "macros"
 MACRO_KEYS = {"note", "enabled", "every", "under", "when", "unless", "threshold",
-              "max_taps", "steps", "collect"}
+              "max_taps", "steps", "collect", "screen"}
 ACTIONS = ("tap", "wait_for", "swipe", "wait")
 STEP_KEYS = {"note", "tap", "wait_for", "swipe", "wait", "if", "unless", "offset", "repeat",
              "optional", "pick", "not_like", "threshold", "colour", "steady", "then_see",
@@ -44,6 +47,25 @@ def check_keys(where, given, allowed):
                               + (f', did you mean "{close[0]}"?' if close else ""))
 
 
+def menu_screen(parent):
+    """What shows that the menu called parent is open. Macros inside it only run then."""
+    path = FOLDER / f"{parent}.json"
+    data = read_json(path) if parent and path.exists() else {}
+    return names(data.get("screen")) if isinstance(data, dict) else []
+
+
+def same_place(before, after, swipe):
+    """Did a swipe change nothing? Then the list is at its end."""
+    height, width = before.shape[:2]
+    x, top, bottom = swipe[0], min(swipe[1], swipe[3]), max(swipe[1], swipe[3])
+    if before.shape != after.shape or bottom - top < 0.05:
+        return False
+    parts = [cv2.resize(img[int(top * height):int(bottom * height),
+                            int(max(0, x - 0.3) * width):int(min(1, x + 0.3) * width)],
+                        (90, 90), interpolation=cv2.INTER_AREA) for img in (before, after)]
+    return (np.abs(parts[0].astype(int) - parts[1]).max(axis=2) > 12).mean() < 0.02
+
+
 class Macro(Feature):
     def __init__(self, path, device, settings, log, safety):
         self.name = path.stem
@@ -55,6 +77,8 @@ class Macro(Feature):
         self.interval = data.get("every", 60)
         super().__init__(device, {"enabled": data.get("enabled", False), **settings}, log)
         self.when, self.unless = names(data.get("when")), names(data.get("unless"))
+        self.screen = names(data.get("screen"))  # this is a menu, others can sit inside it
+        self.menu = menu_screen(self.parent)     # the screen of the menu this one is inside
         self.threshold = data.get("threshold")
         self.max_taps = data.get("max_taps", safety.get("max_taps_per_run", 10))
         self.max_strikes = safety.get("strikes", 3)
@@ -68,9 +92,9 @@ class Macro(Feature):
     # Checking the file, so mistakes show up at Start and not halfway through.
 
     def _validate(self):
-        if not self.steps:
+        if not (self.steps or self.screen):
             raise ConfigError(f"{self.name}: has no steps")
-        self._load(self.name, self.when + self.unless)
+        self._load(self.name, self.when + self.unless + self.screen + self.menu)
         for number, step in enumerate(self.steps, 1):
             where = f"{self.name}, step {number}"
             check_keys(where, step, STEP_KEYS)
@@ -78,7 +102,7 @@ class Macro(Feature):
             if len(actions) > 1 or not (actions or "wait" in step):
                 raise ConfigError(f"{where}: needs one of {', '.join(ACTIONS)}")
             if "swipe" in step:
-                if not (self.when or "if" in step):
+                if not (self.when or self.menu or "if" in step):
                     raise ConfigError(f'{where}: a swipe is blind, so say where with "when" or "if"')
                 if len(step["swipe"]) != 4 or not all(0 <= n <= 1 for n in step["swipe"]):
                     raise ConfigError(f"{where}: swipe is [x1, y1, x2, y2], each 0 to 1")
@@ -118,7 +142,8 @@ class Macro(Feature):
                    for n in names(wanted))
 
     def right_screen(self, img):
-        return not (self.when and not self.sees(img, self.when)
+        return not (self.menu and not self.sees(img, self.menu)
+                    or self.when and not self.sees(img, self.when)
                     or self.unless and self.sees(img, self.unless))
 
     def target(self, img, step):
@@ -186,6 +211,9 @@ class Macro(Feature):
             for count in range(step.get("repeat", 1)):
                 if not self._tap(step):
                     if count == 0 and not step.get("optional"):
+                        if self.taps:  # quiet when there was nothing to do at all
+                            self.log(f"{self.name}: no {' or '.join(names(step['tap']))} to tap, "
+                                     "so it ends here")
                         raise Done
                     return
         elif "wait_for" in step:
@@ -195,11 +223,18 @@ class Macro(Feature):
                 raise Failed(f"{step['wait_for']} did not appear")
         elif "swipe" in step:
             # Repeats until "if" or "unless" says it is far enough.
-            self._swipe(step)
-            for _ in range(step.get("repeat", 1) - 1):
-                if not self._applies(step):
+            stuck = 0
+            for count in range(step.get("repeat", 1)):
+                before = self.device.screen()
+                if count and not self.applies(step, before):
+                    if "if" in step and not self.sees(before, step["if"]):
+                        self.log(f"{self.name}: stopped scrolling, {step['if']} went out of view")
                     break
                 self._swipe(step)
+                moved = not same_place(before, self.device.screen(), step["swipe"])
+                stuck = 0 if moved else stuck + 1
+                if "unless" in step and stuck == 2:  # the game may miss one swipe
+                    break  # the end of the list
         else:
             self.device.wait(step["wait"])
 
@@ -256,7 +291,7 @@ class Macro(Feature):
         self._count()
         self.device.swipe(int(x1 * (width - 1)), int(y1 * (height - 1)),
                           int(x2 * (width - 1)), int(y2 * (height - 1)), step.get("ms", 400))
-        self._after()
+        self._after("scroll")
         self.device.wait(step.get("wait", 1.0))
 
     def _count(self):
@@ -264,10 +299,11 @@ class Macro(Feature):
             raise Failed(f"stopped at its limit of {self.max_taps} taps")
         self.taps += 1
 
-    def _after(self):
+    def _after(self, what="tap"):
         if self.device.dry_run:
             # Nothing was pressed, so the next screen will never come.
-            self.log(f"{self.name}: practice ends at the first tap")
+            self.log(f"{self.name}: practice ends at the first {what}, because nothing really "
+                     "moves. Press Test in the editor to try the rest")
             raise Done
 
     def _until(self, wanted, visible, timeout):

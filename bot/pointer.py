@@ -6,11 +6,13 @@ whole button. So it gives several boxes from small to big, and says which one is
 import cv2
 import numpy as np
 
-WIDTH = 720            # screenshots are shrunk to this, so every phone gives the same result
+from .vision import game_scale
+
+SIZE = 1 / 2           # screenshots are shrunk to this part of a phone's, so all give the same
 SMALLEST = 14          # sides of a box in those pixels
 WIDEST, TALLEST = 0.9, 0.25  # parts of the screen. Bigger is background
 USUAL = (32, 130)      # most buttons and icons are about this big
-MISSED = 0.02          # part of the width that a click may be off
+MISSED = 28            # pixels that a click may be off, on a phone screen
 VOTES = 0.25           # how much it counts when several ways of looking find the same box
 
 
@@ -81,7 +83,7 @@ def _likely(box, votes, clear, x, y):
 
 def boxes(img, x, y):
     """Returns ([box, ...] from small to big, index of the most likely one)."""
-    near = MISSED * img.shape[1]
+    near = MISSED * game_scale(img)
     for right, down in ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0)):
         # Nothing right there? Then the click was probably just next to something.
         a, b = x + right * near, y + down * near
@@ -93,7 +95,7 @@ def boxes(img, x, y):
 
 
 def _boxes_at(img, x, y):
-    scale = WIDTH / img.shape[1]
+    scale = SIZE / game_scale(img)
     small = cv2.resize(img, None, fx=scale, fy=scale,
                        interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_NEAREST)
     x = min(small.shape[1] - 1, int(x * scale))

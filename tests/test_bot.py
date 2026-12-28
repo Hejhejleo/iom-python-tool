@@ -192,8 +192,8 @@ class MacroTest(FolderTest):
         self.assertEqual(len(dev.sent), 1)
 
     def test_scrolls_until_found(self):
-        top = screen((self.title, 200, 20))
-        dev = FakeDevice(top, top, top, self.shop)
+        moving = [screen((self.title, 200, 20), (icon(RED, 3), 220, y)) for y in (640, 540, 440)]
+        dev = FakeDevice(*moving, self.shop)
         self.macro(dev, {"swipe": [0.5, 0.8, 0.5, 0.4], "if": "shop/title", "unless": "shop/claim",
                          "repeat": 9}, {"tap": "shop/claim"}).tick()
         self.assertEqual([s[:2] for s in dev.sent], [[249, 719]] * 3 + [[124, 624]])
@@ -309,7 +309,7 @@ class StudioTest(FolderTest):
     def test_refuses_unsafe_or_wrong_macros(self):
         self.studio.save_macro("daily", self.data)
         for name, data in (("daily", self.data), ("../x", self.data), ("never", self.data),
-                           ("baubles", self.data), ("a", {**self.data, "every": 0}),
+                           ("a", {**self.data, "every": 0}),
                            ("a", {"steps": self.data["steps"]}),
                            ("a", {**self.data, "steps": [{"tap": "shop/nothing"}]})):
             with self.assertRaises(config.ConfigError):
@@ -370,6 +370,19 @@ class StudioTest(FolderTest):
         self.assertEqual(good[1]["point"], [124, 624])
         self.data["steps"][0]["then_gone"] = "shop/claim"
         self.assertFalse(self.studio.test("x", self.data)["results"][-1]["ok"])
+
+    def test_trying_goes_on_where_the_shop_is_open(self):
+        """The scroll must not be judged by the picture of the tap, but once the shop is open."""
+        opener = icon(RED, 8)
+        self.image("shop/open", opener)
+        main, shop = screen((opener, 300, 700)), screen((self.title, 200, 20), (opener, 300, 700))
+        self.studio._use(studio.Shots([main, main, shop, shop, self.shop]), [0, 1, 2, 3, 4])
+        same = {"if": "shop/title", "unless": "shop/claim", "repeat": 5}
+        answer = self.studio.test("daily", {"every": 60, "when": "shop/open", "steps": [
+            {"tap": "shop/open", "unless": "shop/title", "then_see": "shop/title"},
+            {"swipe": [0.5, 0.7, 0.5, 0.4], **same}, {"tap": "shop/claim"}]})
+        self.assertEqual([r["text"] for r in answer["results"]][1:],
+                         ["Taps in picture 1", "Scrolls until picture 5", "Taps in picture 5"])
 
     def test_only_the_window_itself_may_ask(self):
         window = server.Window(self.studio)
@@ -463,6 +476,16 @@ class FinderTest(FolderTest):
         flower = icon((170, 60, 150), 4, 40)
         self.assertEqual(self.search([self.put((flower, 100, 300))] * 3), [])
 
+    def test_wide_screen(self):
+        """On a wide emulator window the game goes by the height, so things are small."""
+        small = [self.outlined(icon(c, n, 34)) for c, n in ((GREEN, 3), (RED, 5))]
+        img = np.full((1350, 2400, 3), (150, 90, 110), np.uint8)
+        for piece, x, y in ((small[0], 800, 300), (small[1], 1500, 800)):
+            img[y:y + 40, x:x + 40] = piece
+        self.assertEqual(len(self.search([img] * 3)), 2)
+        boxes, best = pointer.boxes(img, 820, 320)
+        self.assertGreater(pointer.overlap(boxes[best], (800, 300, 40, 40)), 0.7)
+
     def test_saves_all_or_nothing(self):
         app = studio.Studio()
         app._use(studio.Shots([self.put((self.ore, 100, 300), (self.gem, 300, 400))]), [0])
@@ -533,33 +556,139 @@ class PointerTest(FolderTest):
                 app.point(0, x, y)
 
 
-class ShippedFilesTest(unittest.TestCase):
-    def test_all_macros_load(self):
-        lines = []
-        found = macros.load_macros(FakeDevice(screen()), config.read_json(config.FILE), lines.append)
-        self.assertEqual((sorted(m.name for m in found), lines), (["christmas", "event", "freebies"], []))
+class MenuTest(FolderTest):
+    """Macros inside a menu only run while it is open."""
 
+    def setUp(self):
+        super().setUp()
+        self.inside = icon(RED, 9)
+        self.image("menu/inside", self.inside)
+        patch = mock.patch.object(config, "LOCAL", self.root / "local.json")
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.app = studio.Studio()
+        self.app.save_macro("menu", {"every": 3, "screen": "menu/inside", "steps": []})
+        self.child = {"every": 1, "under": "menu", "steps": [{"tap": "shop/claim"}]}
+
+    def load(self, dev, name):
+        found = macros.load_macros(dev, {"features": {}}, dev.lines.append)
+        self.assertEqual(dev.lines, [])
+        return next(m for m in found if m.name == name)
+
+    def test_only_runs_inside(self):
+        self.app.save_macro("child", self.child)  # needs no screen of its own
+        for things, taps in (([(self.inside, 200, 20)], 1), ([], 0)):
+            dev = FakeDevice(screen((self.button, 100, 600), *things))
+            self.load(dev, "child").tick()
+            self.assertEqual(len(dev.sent), taps)
+
+    def test_collector_and_scroll_inside(self):
+        self.app.save_macro("ores", {"every": 1, "under": "menu", "collect": {
+            "area": [0, 0.2, 1, 1], "still": "shop/claim"}})
+        self.app.save_macro("scroll", {**self.child, "steps": [{"swipe": [0.5, 0.7, 0.5, 0.4]}]})
+        for things, taps in (([(self.inside, 200, 20)], 1), ([], 0)):
+            for name in ("ores", "scroll"):
+                dev = FakeDevice(screen((self.button, 100, 600), *things))
+                self.load(dev, name).tick()
+                self.assertEqual(len(dev.sent), taps, name)
+
+    def test_menu_keeps_its_screen_while_used(self):
+        self.app.save_macro("child", self.child)
+        with self.assertRaisesRegex(config.ConfigError, "child is inside it"):
+            self.app.save_macro("menu", self.child | {"under": None, "when": "shop/title"}, "menu")
+        with self.assertRaises(config.ConfigError):
+            self.app.delete_macro("menu")
+        self.app.save_macro("other", {"every": 3, "screen": "menu/inside", "steps": []}, "menu")
+        self.assertEqual(config.read_json(macros.FOLDER / "child.json")["under"], "other")
+        self.app.rename_picture("menu/inside", "menu/new")
+        self.assertEqual(config.read_json(macros.FOLDER / "other.json")["screen"], "menu/new")
+
+
+class ScrollTest(FolderTest):
+    """A list that really moves."""
+
+    class List(FakeDevice):
+        def __init__(self, length, *things, title=None, ignore=()):
+            super().__init__(None)
+            self.long = np.random.default_rng(2).integers(60, 160, (length // 20, 25, 3), np.uint8)
+            self.long = cv2.resize(self.long, (500, length), interpolation=cv2.INTER_NEAREST)
+            for piece, x, y in things:
+                self.long[y:y + piece.shape[0], x:x + piece.shape[1]] = piece
+            self.title, self.ignore, self.at = title, list(ignore), 0
+
+        def screen(self):
+            img = np.full((900, 500, 3), 90, np.uint8)
+            img[100:800] = self.long[self.at:self.at + 700]
+            if self.title is not None:
+                img[20:68, 200:248] = self.title
+            return img
+
+        def _run(self, *args):
+            x1, y1, x2, y2 = (int(n) for n in args[3:7])
+            self.sent.append((x1, y1, x2, y2))
+            if len(self.sent) not in self.ignore:
+                self.at = int(np.clip(self.at + y1 - y2, 0, len(self.long) - 700))
+
+    def run_on(self, dev, place="shop/title"):
+        same = {"if": place, "unless": "shop/claim", "wait": 0.01}
+        data = {"every": 1, "when": "shop/title", "max_taps": 30, "steps": [
+            {"swipe": [0.5, 0.4, 0.5, 0.75], "repeat": 8, **same},
+            {"swipe": [0.5, 0.75, 0.5, 0.45], "repeat": 10, **same}, {"tap": "shop/claim"}]}
+        path = macros.FOLDER / "scroll.json"
+        path.write_text(json.dumps(data))
+        macros.Macro(path, dev, {}, dev.log, {}).tick()
+        return dev.sent, "\n".join(dev.lines)
+
+    def test_finds_it_even_if_a_swipe_is_missed(self):
+        for ignore in ((), (5,)):
+            dev = self.List(2400, (self.button, 100, 2000), title=self.title, ignore=ignore)
+            sent, _ = self.run_on(dev)
+            self.assertEqual(sent[-1][:2], sent[-1][2:])  # a tap
+            self.assertEqual(sum(s[3] > s[1] for s in sent), 2)  # was at the top already
+
+    def test_stops_at_the_end(self):
+        sent, log = self.run_on(self.List(1200, title=self.title))
+        self.assertLess(len(sent), 9)
+        self.assertIn("no shop/claim to tap", log)
+
+    def test_says_when_its_place_went_away(self):
+        self.image("shop/row", self.title)
+        dev = self.List(2400, (self.button, 100, 2000), (icon(RED, 4), 300, 30), title=self.title)
+        self.image("shop/row", icon(RED, 4))
+        _, log = self.run_on(dev, "shop/row")
+        self.assertIn("went out of view", log)
+
+    def test_practice_says_why_it_ends(self):
+        dev = self.List(2400, (self.button, 100, 2000), title=self.title)
+        dev.dry_run = True
+        sent, log = self.run_on(dev)
+        self.assertEqual(sent, [])
+        self.assertIn("practice ends at the first scroll", log)
+
+
+class ShippedFilesTest(unittest.TestCase):
     def test_dry_run_is_on(self):
         self.assertTrue(config.read_json(config.FILE)["dry_run"])
 
-    def test_freebies_from_start_to_end(self):
-        images = {t.name[9:]: t.img for t in vision.load("freebies/*")}
-        home = screen((images["1_open5"], 60, 700))
-        shop = screen((images["2_claim"], 60, 300), (images["3_close"], 400, 20))
-        empty = screen((images["3_close"], 400, 20))
-        dev = FakeDevice(home, shop, shop, empty, home)
-        macro = [m for m in macros.load_macros(dev, config.read_json(config.FILE), dev.log)
-                 if m.name == "freebies"][0]
-        macro.tick()
-        self.assertEqual(len(dev.sent), 4)  # open, claim, claim, close
+    def test_guides_ask_for_everything_they_use(self):
+        def used(value):
+            if isinstance(value, dict):
+                return set().union(*map(used, value.values()), set())
+            if isinstance(value, list):
+                return set().union(*map(used, value), set())
+            return {value[1:]} if isinstance(value, str) and value.startswith("$") else set()
 
-    def test_event_is_pressed_above_its_label(self):
-        label = vision.load("event/1_open")[0].img
-        dev = FakeDevice(screen((label, 100, 700)))
-        macro = [m for m in macros.load_macros(dev, config.read_json(config.FILE), dev.log)
-                 if m.name == "event"][0]
-        macro.tick()
-        self.assertEqual(dev.sent[0][:2], [131, 654])
+        paths = list(studio.GUIDES.glob("*.json"))
+        self.assertGreaterEqual(len(paths), 6)
+        for path in paths:
+            guide = config.read_json(path)
+            asked = {q["key"] for q in guide["ask"]}
+            never = {q["key"] for q in guide["ask"] if q.get("kind") == "never"}
+            self.assertEqual(used(guide["macro"]), asked - never, path.stem)
+            self.assertTrue(guide["title"] and guide["about"] and guide["record"])
+            macros.check_keys(path.stem, guide["macro"], macros.MACRO_KEYS)
+            for step in guide["macro"].get("steps", []):
+                macros.check_keys(path.stem, step, macros.STEP_KEYS | {"scroll_to", "while"})
 
 
 class ConnectionTest(unittest.TestCase):
@@ -577,7 +706,7 @@ class ConnectionTest(unittest.TestCase):
     def test_emulator_that_needs_connecting(self):
         found = self.find([{}, {"127.0.0.1:16416": "device"}], ports=(16416,))
         self.assertEqual(found, "127.0.0.1:16416")
-        self.call.assert_called_once_with("adb", "connect", "127.0.0.1:16416")
+        self.call.assert_called_once_with("adb", "connect", "127.0.0.1:16416", timeout=5)
 
     def test_same_emulator_listed_twice(self):
         both = {"emulator-5554": "device", "127.0.0.1:5555": "device"}
@@ -618,13 +747,107 @@ class ConnectionTest(unittest.TestCase):
         self.assertIsNone(dev.tap_display)
 
 
-class EngineTest(unittest.TestCase):
+class ConnectTest(FolderTest):
+    """The Connect button, with a pretend adb."""
+
+    def setUp(self):
+        super().setUp()
+        self.devices, self.apps, self.boot, self.sent, self.broken = {}, set(), {}, [], set()
+        self.ports, self.adbs = {}, ["adb1"]
+        img = cv2.imencode(".png", screen())[1].tobytes()
+
+        def call(adb, *args, timeout=15):
+            self.sent.append((adb, *args))
+            if args[0] == "connect":
+                self.devices |= {args[1]: "device"} if args[1] in self.ports.values() else {}
+                return b""
+            if adb == "bad":
+                raise RuntimeError("adb: server version does not match")
+            if args[0] == "devices":
+                return ("List\n" + "".join(f"{s}\t{t}\n" for s, t in self.devices.items())).encode()
+            serial, rest = args[1], " ".join(args[2:])
+            if "boot_id" in rest:
+                return self.boot.get(serial, serial).encode()
+            if "pm path" in rest:
+                if serial not in self.apps:
+                    raise RuntimeError("adb: 1")
+                return b"package:x"
+            if "screencap" in rest:
+                if serial in self.broken:
+                    raise RuntimeError("adb: device offline")
+                return img
+            return b"Pixel 8" if "ro.product.model" in rest else b""
+
+        for target, name, value in (
+                (config, "LOCAL", self.root / "local.json"), (connection, "call", call),
+                (device, "call", call), (device.Device, "link", None),
+                (connection, "all_adb", lambda setting="auto":
+                 [a for a in self.adbs if a == setting] + [a for a in self.adbs if a != setting]),
+                (connection, "listening", lambda port: port in self.ports)):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.app = studio.Studio()
+
+    def saved(self):
+        return config.read_json(config.LOCAL)["device"]
+
+    def test_one_phone(self):
+        self.devices, self.apps = {"PHONE": "device"}, {"PHONE"}
+        answer = self.app.connect()
+        self.assertEqual((answer["device"]["name"], self.saved()), ("Pixel 8", "auto"))
+        self.assertEqual(self.app.pulse()["device"]["serial"], "PHONE")
+
+    def test_finds_an_emulator_next_to_a_phone_without_the_game(self):
+        self.devices = {"PHONE": "device"}
+        self.ports, self.apps = {16384: "127.0.0.1:16384"}, {"127.0.0.1:16384"}
+        self.assertEqual(self.app.connect()["device"]["name"], "Emulator 16384")
+
+    def test_asks_when_unclear_and_remembers(self):
+        self.devices = {"A": "device", "B": "device"}
+        self.apps = {"A", "B"}
+        self.assertEqual([c["serial"] for c in self.app.connect()["choices"]], ["A", "B"])
+        self.assertEqual(self.app.connect("B")["device"]["serial"], "B")
+        self.assertEqual(self.saved(), "B")
+        self.assertEqual(self.app.connect()["device"]["serial"], "B")
+
+    def test_one_emulator_on_two_ports(self):
+        both = {"127.0.0.1:16384", "127.0.0.1:7555"}
+        self.devices, self.apps = dict.fromkeys(sorted(both), "device"), both
+        self.boot = dict.fromkeys(both, "same")
+        self.assertIn("device", self.app.connect())
+
+    def test_tries_the_next_adb(self):
+        self.adbs, self.devices, self.apps = ["bad", "adb1"], {"P": "device"}, {"P"}
+        self.assertIn("device", self.app.connect())
+        self.assertEqual(config.read_json(config.LOCAL)["adb"], "adb1")
+
+    def test_says_what_is_wrong(self):
+        self.assertIn("No phone or emulator", self.app.connect()["problem"])
+        self.assertIn("did not answer", self.app.connect("127.0.0.1:5")["problem"])
+        self.devices = {"P": "unauthorized"}
+        self.assertIn("waiting for your OK", self.app.connect()["problem"])
+        self.devices, self.apps = {"P": "device", "Q": "device"}, {"P"}
+        self.broken = {"P"}
+        answer = self.app.connect()
+        self.assertIn("does not work", answer["problem"])
+        self.assertEqual([c["serial"] for c in answer["choices"]], ["Q"])
+        self.assertIsNone(self.app.pulse()["device"])
+        self.adbs = []
+        self.assertIn("Install an emulator", self.app.connect()["problem"])
+        with self.assertRaises(config.ConfigError):
+            self.app.connect("a b; c")
+
+
+class EngineTest(FolderTest):
     def test_start_reads_settings_again_and_restarts(self):
         lines, enabled = [], [True, False]
         data = config.read_json(config.FILE)
+        path = macros.FOLDER / "daily.json"
+        path.write_text(json.dumps({"when": "shop/title", "steps": [{"tap": "shop/claim"}]}))
 
         def load():
-            data["features"]["baubles"]["enabled"] = enabled.pop(0)
+            data["features"]["daily"] = {"enabled": enabled.pop(0)}
             return data
         with mock.patch.object(engine.config, "load", load), \
                 mock.patch.object(engine.Device, "connect"), \
@@ -634,7 +857,7 @@ class EngineTest(unittest.TestCase):
             time.sleep(0.2)
             second = bot.start()  # while the first is still running
             time.sleep(0.3)
-            states = [[f.enabled for f in s.features if f.name == "baubles"][0]
+            states = [[f.enabled for f in s.features if f.name == "daily"][0]
                       for s in (first, second)]
             self.assertEqual(states, [True, False])
             self.assertFalse(first.running)

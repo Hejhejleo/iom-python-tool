@@ -1,5 +1,7 @@
 // The list of everything the bot can do.
-import { add, api, app, attempt, button, dialog, either, h, howOften, list, means, sentence, source, toast } from './ui.js';
+import { add, api, app, attempt, button, either, h, howOften, list, means, sentence, source, toast } from './ui.js';
+import { guideCards, make } from './guide.js';
+import { connect } from './connect.js';
 
 let logBox = null;
 const open = new Set(); // names of cards that show what they do
@@ -11,32 +13,6 @@ export function drawLog() {
     ? app.lines.map((line) => h('div', null, h('time', null, line.time), line.text))
     : [h('p.soft', null, 'What the bot does shows up here.')]));
   if (atEnd) logBox.scrollTop = logBox.scrollHeight;
-}
-
-function newOne() {
-  let kind = 'steps';
-  return dialog((close) => {
-    const name = h('input', { type: 'text', placeholder: 'for example daily_reward', style: 'width: 100%',
-      onkeydown: (e) => { if (e.key === 'Enter') make(); } });
-    const make = () => {
-      const clean = name.value.trim().replace(/\s+/g, '_');
-      if (!/^[\p{L}\p{N}_-]+$/u.test(clean)) return toast('Give it a name of letters and numbers', { error: true });
-      if (app.state.items.some((i) => i.name === clean)) return toast(`${clean} already exists`, { error: true });
-      close();
-      return app.go('editor', { name: clean, kind });
-    };
-    const choice = (value, head, text) => h('button.choice', { type: 'button', 'aria-pressed': String(kind === value),
-      onclick: (e) => {
-        kind = value;
-        for (const el of e.currentTarget.parentNode.children) el.setAttribute('aria-pressed', String(el === e.currentTarget));
-      } }, h('h3', null, head), h('p.soft.small', null, text));
-    return h('div.stack', null, h('h2', null, 'What should it do?'),
-      h('div.choices', null,
-        choice('steps', 'Press buttons', 'One thing after the other. For claiming rewards, opening a screen or closing a popup.'),
-        choice('collect', 'Collect things', 'Keeps tapping everything of a kind. For ores, snowflakes and other event things.')),
-      h('label.stack.tight', null, h('span', null, 'Name'), name),
-      h('div.row', { style: 'justify-content: flex-end' }, button('Cancel', () => close()), button('Create', make, 'main')));
-  });
 }
 
 async function remove(item) {
@@ -52,9 +28,11 @@ async function remove(item) {
 function whatItDoes({ data, about }) {
   if (!data) return h('p', null, about);
   const parts = [];
+  if (data.under) parts.push(h('p', null, `Runs inside ${data.under}.`));
+  if (data.screen) parts.push(h('p', null, 'A menu. Macros inside it run while ', either(data.screen), ' is showing.'));
   if (data.when) parts.push(h('p', null, 'Works while ', either(data.when), ' is showing.'));
   if (data.unless) parts.push(h('p', null, 'Does nothing while ', either(data.unless), ' is showing.'));
-  if (data.steps) parts.push(h('ol', null, data.steps.map((step) => h('li', null, sentence(step)))));
+  if (data.steps?.length) parts.push(h('ol', null, data.steps.map((step) => h('li', null, sentence(step)))));
   const { still, falling } = data.collect || {};
   if (still) parts.push(h('p', null, 'Taps things that stay still: ', either(still)));
   if (falling) parts.push(h('p', null, 'Taps falling things: ', either(falling)));
@@ -66,6 +44,7 @@ function summary(item) {
   const { data } = item;
   const often = howOften(data.every ?? 60);
   if (data.collect) return `Collects things, ${often}`;
+  if (data.screen) return data.steps.length ? 'Menu, opened by the bot' : 'Menu, opened by you';
   return `${data.steps.length} step${data.steps.length > 1 ? 's' : ''}, ${often}`;
 }
 
@@ -106,6 +85,7 @@ function card(item, child) {
         note && h('p.error.small', null, note)),
       item.data && strip(item),
       more,
+      item.data?.screen && button('+ Add inside', () => make(item.name)),
       item.data && button('Edit', () => app.go('editor', { name: item.name })),
       item.data && button('Delete', () => remove(item), 'quiet')),
     details);
@@ -128,27 +108,33 @@ function tree() {
 }
 
 export function home(page) {
-  const cards = h('div.stack');
   logBox = h('div.log', { tabindex: 0, 'aria-label': 'Log' });
-  const welcome = h('div');
+  const top = h('section.stack');
   const draw = () => {
-    cards.replaceChildren(...tree());
-    const done = async () => { await attempt(() => api('welcome_done')); await app.refresh(); };
-    welcome.replaceChildren(...(app.state.welcome ? [h('div.card.stack', { style: 'border-color: var(--accent-fill)' },
-      h('h2', null, 'New here? Let the bot learn your game'),
-      h('p.soft', null, 'It can find the icons on your own screen, so it recognises them well. Do only the parts you want to use, such as the shop or the event. You can also skip this and add icons later.'),
-      h('div.row', null, button('Add icons', async () => { await done(); app.go('icons'); }, 'main'), button('Not now', done, 'quiet')))] : []));
+    if (!app.state.items.length && !app.pulse.device) {
+      top.replaceChildren(h('div', null, h('h1', null, 'Welcome'), h('p.soft', null, 'Two steps, and the bot can do something for you.')),
+        h('div.card.stack', { style: 'padding: 22px' }, h('h2', null, '1. Connect your phone or emulator'),
+          h('p.soft', null, 'Start the emulator, or plug in the phone, and open the game. The bot finds it by itself.'),
+          h('div.row', null, button('Connect', connect, 'main'))),
+        h('div.card.stack.faded', { style: 'padding: 22px' }, h('h2', null, '2. Choose what it should do'),
+          h('p.soft', null, 'This comes next. It asks you a few questions, and you click the answers in the game\'s own pictures.')));
+      return;
+    }
+    if (!app.state.items.length) { // nothing yet, so start with the guides
+      top.replaceChildren(h('div', null, h('h1', null, 'What should the bot do?'),
+        h('p.soft', null, 'Pick one. It asks you a few questions, and you click the answers in the game\'s own pictures.')),
+      guideCards());
+      return;
+    }
+    top.replaceChildren(h('div.row', null, h('div.grow', null, h('h1', null, 'What the bot does'),
+      h('p.soft', null, 'Switch on what you want, then press Start.')), button('+ New', () => make(), 'main')), ...tree());
   };
-  add(page, h('div.home', null,
-    h('section.stack', null, welcome,
-      h('div.row', null, h('div.grow', null, h('h1', null, 'What the bot does'),
-        h('p.soft', null, 'Switch on what you want, then press Start.')), button('+ Add icons', () => app.go('icons')), button('+ New', newOne, 'main')),
-      cards),
+  add(page, h('div.home', null, top,
     h('aside.stack', null, h('div.card.stack', null, h('h2', null, 'Activity'), logBox),
       h('div.card.stack', null, h('h2', null, 'What does it recognise?'),
         h('p.soft.small', null, 'Takes one screenshot and shows which of your pictures are on it. Nothing gets tapped.'),
         button('Look at the game now', () => app.go('pictures', { look: true }))))));
   draw();
   drawLog();
-  return { changed: draw, pulse: (old) => { if (String(old?.off) !== String(app.pulse.off)) draw(); } };
+  return { changed: draw, pulse: (old) => { if (String(old?.off) !== String(app.pulse.off) || old?.device?.serial !== app.pulse.device?.serial) draw(); } };
 }

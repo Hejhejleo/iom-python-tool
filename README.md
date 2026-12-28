@@ -7,7 +7,17 @@ Runs on Windows, macOS and Linux, with an emulator or a real Android phone.
     python main.py run      # no window, Ctrl+C stops
     python main.py check    # what does it recognise right now? also writes screen.png
 
-It finds adb and the emulator by itself. On a phone, switch on USB debugging and accept the prompt.
+## Getting started
+1. Start the emulator, or plug in the phone with USB debugging on, and open the game.
+2. Press **Connect**. The bot finds the device. If there are several it asks which one, and if there is
+   none it says what to check.
+3. Choose what it should do, such as *Claim the freebies*, *Open the event and stay in it* or *Collect
+   ores and falling things*. It asks a few questions, and you click the answers in the game's own
+   pictures.
+4. Press **Start**.
+
+The bot starts empty. Everything it knows comes from your own screen, so it fits your device. What you
+make stays on your computer, in `macros/` and `templates/`, and is not in git.
 
 The window is a page that only this computer can open. With Edge or Chrome it gets a window of its
 own, otherwise it opens in your browser. Closing it stops the bot.
@@ -19,12 +29,13 @@ when the log looks right.
 - A **picture** is a small piece of a screenshot. It is how the bot recognises things.
 - A **macro** says in which order to tap which pictures. A **collector** keeps tapping everything
   that looks like its pictures. Both are in the list on the first page, with a switch.
+- A **menu** is a macro that opens a menu of the game. Macros **inside** it only run while that menu is
+  open. Press **+ Add inside** on it to make one.
 - **What it does** shows any of them in words and pictures. **Edit** changes it.
 
 ## Add icons
-The bot can build your library of pictures for you, one screen of the game at a time. It offers this
-the first time, but you can skip it, and use **+ Add icons** whenever you like. Do only the screens
-you want to use.
+The bot can look for icons by itself, one screen of the game at a time: **Pictures**, then **+ Add icons**.
+You do not need this for the guides, which collect the pictures they need.
 1. Choose which screen it is, and open it in the game.
 2. Press **Find icons**. The bot watches for a few seconds and shows what it found. It taps nothing.
 3. Tick what you want to keep. Names are optional. Tick **Never tap this** for buttons that cost
@@ -43,8 +54,8 @@ it. The bot works out the box around it. Is the box wrong?
 
 **Fix the box** does the same for an icon it found. **Click them myself** skips the search.
 
-## Make something new
-Press **+ New** and choose *Press buttons* or *Collect things*. Then:
+## Make something without a guide
+Press **+ New**, and choose *press buttons* or *collect things* at the bottom. Then:
 1. Press **Record**, do it once by hand in the game, and stop the recording.
 2. **Its screen**: click something only that screen has, such as its title.
 3. Press buttons: **+ Add a step** for each button. Click a step for more, such as what must appear
@@ -69,7 +80,7 @@ found? Replace its picture. Good pictures never change: no numbers, timers or mo
 on them or right next to them.
 
 ## Add something, by hand
-A macro is a file in `macros/`. See `freebies.json` for a real one.
+A macro is a file in `macros/`.
 
     {
       "enabled": true,
@@ -82,13 +93,14 @@ A macro is a file in `macros/`. See `freebies.json` for a real one.
     }
 
 `shop/claim` is `templates/shop/claim.png`. Names may use `*`, or be a list: any of them will do.
-Names starting with `@` are checks written in Python, such as `@snow_field`.
+Names starting with `@` are checks written in Python.
 
 | Macro | |
 |---|---|
 | `every` | seconds between runs |
 | `when`, `unless` | only start if this is / is not on screen |
-| `under` | only run while this feature or macro is on |
+| `under` | the menu it is inside. Only runs while that is on, and open |
+| `screen` | makes it a menu: what shows while it is open. `steps` may be empty |
 | `threshold` | how alike images must be, 0 to 1 (0.9) |
 | `max_taps` | most taps and swipes in one run (10) |
 
@@ -133,9 +145,6 @@ A macro that fails 3 times in a row switches itself off until the next Start.
 Collectors tap only inside their area, on their screen, and respect the never-tap pictures. They tap from
 one screenshot, so they skip the second look.
 
-`baubles` and `snowflakes` are older Python features for the blue version of the Christmas event.
-They tap by colour, only on the snow field, and do not use these checks.
-
 ## Settings
 `config.json` is shared. `config.local.json` is only for this machine, is not in git, and wins:
 
@@ -145,11 +154,26 @@ They tap by colour, only on the snow field, and do not use these checks.
 when the emulator has several and the right one is not found.
 
 ## Other screen sizes
-New images remember the screen size they were captured on and are resized to fit. The first images
-do not, so capture them again if `check` cannot find them.
+Images remember the screen size they were captured on and are resized to fit. On a very different
+screen, capture them again.
+
+## Add a guide
+A guide is a file in `guides/`, and shows up under **+ New**. `ask` holds the questions and `macro` what
+comes out, where `$name` is the answer to the question with that `key`.
+
+| Question | |
+|---|---|
+| `ask`, `help` | the question, and a hint |
+| `skip` | text of the button to skip it. Steps that need the answer are left out |
+| `kind` | `many` pictures, an `area`, or `never` to tap. Otherwise one picture |
+| `anywhere` | it can be anywhere on the screen, such as in a list that scrolls |
+| `screen` | not asked for macros inside a menu |
+| `find` | offers **Find them for me** |
+
+The step `{"scroll_to": "$goal", "while": "$place"}` scrolls up and then down until `goal` shows.
 
 ## Harder things
-Write a class in `bot/features/`, like `baubles.py`. It shows up by itself. A function marked
+Write a class in `bot/features/`, based on `Feature` in `base.py`. It shows up by itself. A function marked
 `@detector` can be used in macros as `@its_name`.
 
     python -m unittest discover tests

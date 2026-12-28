@@ -6,16 +6,20 @@ import shutil
 import socket
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .config import ConfigError
 
 ADB_PLACES = {
     "win32": [
-        r"%ProgramFiles%\Netease\MuMu*\shell\adb.exe",
-        r"%ProgramFiles%\Netease\MuMu*\nx_main\adb.exe",
-        r"%ProgramFiles%\BlueStacks_nxt\HD-Adb.exe",
-        r"C:\LDPlayer\LDPlayer*\adb.exe",
+        r"?:\Program Files\Netease\MuMu*\shell\adb.exe",
+        r"?:\Program Files\Netease\MuMu*\nx_main\adb.exe",
+        r"?:\Program Files\Netease\MuMu*\nx_device\*\shell\adb.exe",
+        r"?:\Program Files\BlueStacks_nxt\HD-Adb.exe",
+        r"?:\LDPlayer\LDPlayer*\adb.exe",
+        r"?:\Program Files*\Nox\bin\nox_adb.exe",
+        r"?:\Program Files\Microvirt\MEmu\adb.exe",
         r"%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe",
     ],
     "darwin": [
@@ -25,8 +29,12 @@ ADB_PLACES = {
     ],
     "linux": ["~/Android/Sdk/platform-tools/adb"],
 }
-# Where emulators usually listen: MuMu, BlueStacks and LDPlayer, Nox.
-PORTS = (16384, 16416, 16448, 7555, 5555, 62001)
+# Where emulators usually listen: MuMu, BlueStacks and LDPlayer, Nox, MEmu.
+PORTS = (16384, 16416, 16448, 16480, 7555, 5555, 5557, 5559, 5565, 5575, 62001, 62025, 21503)
+
+
+NO_ADB = ("No emulator found on this computer, and no adb, the program that talks to phones. "
+          "Install an emulator such as MuMu or BlueStacks, or Android platform-tools for a phone")
 
 
 def call(adb, *args, timeout=15):
@@ -41,20 +49,24 @@ def call(adb, *args, timeout=15):
         raise RuntimeError("adb did not answer in time") from None
 
 
-def find_adb(setting="auto"):
-    if setting != "auto":
-        if shutil.which(setting):
-            return setting
-        raise ConfigError(f'adb not found at {setting}. Set "adb" to "auto", or fix the path')
+def all_adb(setting="auto"):
+    """Every adb on this computer, the one from the settings first."""
+    found = [setting] if setting != "auto" and shutil.which(setting) else []
     if shutil.which("adb"):
-        return shutil.which("adb")
+        found.append(shutil.which("adb"))
+    drives = [f"{d}:" for d in "CDEFGH" if os.path.exists(f"{d}:\\")] if sys.platform == "win32" else []
     for place in ADB_PLACES.get(sys.platform, []):
         place = os.path.expandvars(str(Path(place).expanduser()))
-        for match in sorted(glob.glob(place, recursive=True)):
-            if os.path.isfile(match):
-                return match
-    raise ConfigError('adb not found. Install an emulator or Android platform-tools, '
-                      'or set "adb" in config.local.json')
+        for full in [d + place[2:] for d in drives] if place.startswith("?:") else [place]:
+            found += [m for m in sorted(glob.glob(full, recursive=True)) if os.path.isfile(m)]
+    return list(dict.fromkeys(found))
+
+
+def find_adb(setting="auto"):
+    found = all_adb(setting)
+    if not found:
+        raise ConfigError(NO_ADB)
+    return found[0]
 
 
 def listed(adb):
@@ -82,26 +94,66 @@ def find_device(adb, game, setting="auto"):
             call(adb, "connect", setting)
         state = listed(adb).get(setting)
         if state != "device":
-            raise ConfigError(f"device {setting} is {state or 'not connected'}")
+            raise ConfigError(f"{setting} is {state or 'not connected'}. "
+                              "Press Connect to look for others")
         return setting
 
     devices = listed(adb)
     if "device" not in devices.values():
-        for port in PORTS:
-            if listening(port):
-                call(adb, "connect", f"127.0.0.1:{port}")
-        devices = listed(adb)
+        devices = connect_emulators(adb, devices)
     ready = drop_doubles([s for s, state in devices.items() if state == "device"])
     if not ready:
         if "unauthorized" in devices.values():
-            raise ConfigError("accept the USB debugging prompt on the phone, then try again")
-        raise ConfigError("no emulator or phone found. Is it running, with adb/USB debugging on?")
+            raise ConfigError("Accept the USB debugging prompt on the phone, then try again")
+        raise ConfigError("No emulator or phone found. Press Connect for help")
     if len(ready) > 1:
         ready = [s for s in ready if has_game(adb, s, game)] or ready
     if len(ready) > 1:
-        raise ConfigError(f'several devices found: {", ".join(ready)}. '
-                          'Set "device" in config.local.json to one of them')
+        raise ConfigError(f'Found several devices: {", ".join(ready)}. '
+                          'Press Connect to choose one')
     return ready[0]
+
+
+def connect_emulators(adb, devices):
+    """Connects to every emulator that is listening but not in the list yet."""
+    with ThreadPoolExecutor(len(PORTS)) as pool:
+        open_ports = [p for p, is_open in zip(PORTS, pool.map(listening, PORTS)) if is_open]
+    for port in open_ports:
+        if f"127.0.0.1:{port}" not in devices:
+            try:
+                call(adb, "connect", f"127.0.0.1:{port}", timeout=5)
+            except RuntimeError:  # something else uses that port
+                pass
+    return listed(adb)
+
+
+def ask(adb, serial, *command):
+    """A short answer from a device, or nothing."""
+    try:
+        return call(adb, "-s", serial, "shell", *command, timeout=5).decode(errors="ignore").strip()
+    except RuntimeError:
+        return ""
+
+
+def describe(adb, serial):
+    if serial.startswith(("emulator-", "127.0.0.1:")):
+        return f"Emulator {re.split('[-:]', serial)[-1]}"
+    return ask(adb, serial, "getprop", "ro.product.model") or serial
+
+
+def look_everywhere(adb, game):
+    """All devices adb can reach: the ones that work, and the state of the ones that do not."""
+    devices = connect_emulators(adb, listed(adb))
+    ready, seen = [], set()
+    for serial in drop_doubles([s for s, state in devices.items() if state == "device"]):
+        # One emulator can listen on two ports. This number is new each time a device starts.
+        boot = ask(adb, serial, "cat", "/proc/sys/kernel/random/boot_id")
+        if boot and boot in seen:
+            continue
+        seen.add(boot)
+        ready.append({"serial": serial, "name": describe(adb, serial),
+                      "game": has_game(adb, serial, game)})
+    return ready, {s: state for s, state in devices.items() if state != "device"}
 
 
 def has_game(adb, serial, game):

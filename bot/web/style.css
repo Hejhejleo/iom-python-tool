@@ -146,7 +146,7 @@ button.pic:hover { border-color: var(--accent); }
 svg .shade { fill: #000a; stroke: none; }
 svg .had { fill: none; stroke: #c4c9d1; stroke-dasharray: 4 4; }
 svg .good { fill: none; stroke: #2ee68a; } svg .bad { fill: none; stroke: #ff4d4d; }
-svg .area { fill: #38bdf81f; stroke: #38bdf8; } svg .point { fill: #ff2d2d; stroke: #fff; }
+svg .area { fill: #38bdf81f; stroke: #38bdf8; } .sheet.pick svg .area { fill: none; } svg .point { fill: #ff2d2d; stroke: #fff; }
 svg .handle { fill: #fff; stroke: #e9a92f; }
 svg .fall { stroke: #ff2d2d; fill: none; } svg .draw { fill: #e9a92f33; stroke: #e9a92f; }
 svg * { vector-effect: non-scaling-stroke; stroke-width: 2.5; }
@@ -170,3 +170,8 @@ dialog::backdrop { background: #0008; }
   .field, .choices { grid-template-columns: 1fr; } .field > .soft.small { grid-column: 1; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* Guides */
+.progress { display: flex; gap: 6px; }
+.progress span { height: 5px; flex: 1; border-radius: 3px; background: var(--raised); }
+.progress span.on { background: var(--accent-fill); }

@@ -5,7 +5,7 @@ makes them, no code needed:
   area      [left, top, right, bottom] as 0..1. It never taps outside this
   still     images of things that stay where they are
   falling   images of things that fall. They may spin while falling
-It only works while the "when" image is on screen.
+It only works while the "when" image is on screen, or the menu it is inside.
 """
 import time
 
@@ -23,7 +23,7 @@ FALL_SPEED = (70, 230)  # pixels per second on a screen 900 wide
 
 
 def screen_scale(img):
-    return min(img.shape[:2]) / 900
+    return vision.game_scale(img) * 1440 / 900
 
 
 class Spinning:
@@ -91,7 +91,7 @@ class Collector(Macro):
         if self.steps or not isinstance(what, dict):
             raise ConfigError(f'{self.name}: use either "steps" or a "collect" block')
         check_keys(self.name, what, KEYS)
-        if not self.when:
+        if not (self.when or self.menu):
             raise ConfigError(f'{self.name}: needs "when", an image only that screen has')
         area = what.get("area", [])
         if len(area) != 4 or not (0 <= area[0] < area[2] <= 1 and 0 <= area[1] < area[3] <= 1):
@@ -99,7 +99,7 @@ class Collector(Macro):
         self.still, falling = names(what.get("still")), names(what.get("falling"))
         if not (self.still or falling):
             raise ConfigError(f"{self.name}: nothing to collect yet")
-        self._load(self.name, self.when + self.unless + self.still + falling)
+        self._load(self.name, self.when + self.unless + self.menu + self.still + falling)
         self.spinning = Spinning([t for n in falling for t in self.templates[n]])
         self.start()
 
