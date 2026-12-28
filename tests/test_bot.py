@@ -13,8 +13,8 @@ from unittest import mock
 import cv2
 import numpy as np
 
-from bot import (capture, config, connection, device, engine, finder, macros, server, studio,
-                 vision)
+from bot import (capture, config, connection, device, engine, finder, macros, pointer, server,
+                 studio, vision)
 
 GREEN, RED, BLUE = (60, 180, 20), (40, 30, 170), (200, 90, 30)
 
@@ -479,6 +479,58 @@ class FinderTest(FolderTest):
         self.assertFalse((vision.TEMPLATES / "event").exists())
         app.save_icons(found["id"], icons)
         self.assertTrue(all(i["known"] for i in app.find_icons()["icons"]))
+
+
+class PointerTest(FolderTest):
+    """One click, and the box around the thing."""
+
+    def setUp(self):
+        super().setUp()
+        self.screen = np.full((1600, 720, 3), (120, 150, 170), np.uint8)
+        # A button with a picture and a text in it.
+        cv2.rectangle(self.screen, (300, 400), (419, 479), (10, 10, 10), -1)
+        cv2.rectangle(self.screen, (304, 404), (415, 475), (40, 170, 40), -1)
+        cv2.circle(self.screen, (330, 440), 14, (20, 20, 220), -1)
+        cv2.putText(self.screen, "Go", (355, 450), 0, 1, (255, 255, 255), 2)
+
+    def assertBox(self, box, wanted):
+        self.assertGreater(pointer.overlap(box, wanted), 0.8, box)
+
+    def test_button_from_its_text_picture_or_side(self):
+        for x, y in ((370, 440), (330, 440), (310, 470)):
+            boxes, best = pointer.boxes(self.screen, x, y)
+            self.assertTrue(any(pointer.overlap(b, (300, 400, 120, 80)) > 0.8 for b in boxes))
+            self.assertEqual(boxes, sorted(boxes, key=lambda b: b[2] * b[3]))
+        self.assertBox(boxes[best], (300, 400, 120, 80))
+
+    def test_same_on_other_screen_sizes(self):
+        for scale in (0.75, 1.5, 2):
+            img = cv2.resize(self.screen, None, fx=scale, fy=scale)
+            boxes, best = pointer.boxes(img, 310 * scale, 470 * scale)
+            self.assertBox(boxes[best], [v * scale for v in (300, 400, 120, 80)])
+
+    def test_click_just_beside_it(self):
+        boxes, best = pointer.boxes(self.screen, 360, 390)
+        self.assertTrue(any(pointer.overlap(b, (300, 400, 120, 80)) > 0.8 for b in boxes))
+        self.assertEqual(pointer.boxes(self.screen, 360, 300), ([], None))
+
+    def test_corners_and_empty_places(self):
+        height, width = self.screen.shape[:2]
+        for x, y in ((0, 0), (width - 1, height - 1), (100, 1000)):
+            boxes, best = pointer.boxes(self.screen, x, y)
+            self.assertEqual(best is None, not boxes)
+
+    def test_request_refuses_places_outside(self):
+        app = studio.Studio()
+        with self.assertRaises(config.ConfigError):
+            app.point(0, 1, 1)
+        app._use(studio.Shots([self.screen]), [0])
+        found = app.point(0, 310, 470)
+        self.assertBox(found["boxes"][found["best"]], (300, 400, 120, 80))
+        json.dumps(found)
+        for x, y in ((-1, 5), (720, 5), (5, 1600)):
+            with self.assertRaises(config.ConfigError):
+                app.point(0, x, y)
 
 
 class ShippedFilesTest(unittest.TestCase):

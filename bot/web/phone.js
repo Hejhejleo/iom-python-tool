@@ -1,5 +1,5 @@
 // The phone's screen beside the editor: recording, looking through it, and drawing boxes on it.
-import { api, app, attempt, button, h } from './ui.js';
+import { api, app, attempt, button, h, toast } from './ui.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const shape = (tag, kind, attributes) => {
@@ -22,9 +22,12 @@ export class Phone {
     this.svg = document.createElementNS(NS, 'svg');
     this.sheet = h('div.sheet', {
       onpointerdown: (e) => this.down(e), onpointermove: (e) => this.drag(e), onpointerup: () => this.up(),
+      onpointercancel: () => { this.from = null; },
     }, this.img, this.svg);
     this.view = h('div.view');
     this.el = h('section.phone', { 'aria-label': 'Screenshots' }, this.tools, this.ask, this.view);
+    const keys = (e) => (this.el.isConnected ? this.keys(e) : this.seen && window.removeEventListener('keydown', keys));
+    window.addEventListener('keydown', keys);
     new ResizeObserver(() => this.fit()).observe(this.view);
     this.draw();
   }
@@ -55,6 +58,7 @@ export class Phone {
         button('+', () => this.setZoom(this.zoom * 1.5), 'icon', { 'aria-label': 'Zoom in' }));
     }
     this.tools.replaceChildren(...parts);
+    if (this.asking && !this.drawn) this.drawAsk();
     if (this.count) {
       if (!this.sheet.isConnected) this.view.replaceChildren(this.sheet);
       this.show(this.index, false);
@@ -75,7 +79,7 @@ export class Phone {
   show(index, redraw = true) {
     this.index = Math.max(0, Math.min(this.count - 1, index));
     const url = `/shot/${app.pulse.shots.id}/${this.index}`;
-    if (this.img.getAttribute('src') !== url) { this.img.src = url; this.drawn = null; }
+    if (this.img.getAttribute('src') !== url) { this.img.src = url; if (this.drawn) this.setBox(null); }
     if (this.label) this.label.textContent = `${this.index + 1} / ${this.count}`;
     if (redraw) { const slider = this.tools.querySelector('input'); if (slider) slider.value = this.index; }
     this.paint();
@@ -85,6 +89,7 @@ export class Phone {
   setZoom(zoom) { this.zoom = Math.max(1, Math.min(8, zoom)); this.fit(); }
 
   fit() {
+    this.seen ||= this.el.isConnected;
     const { naturalWidth: width, naturalHeight: height } = this.img;
     if (!width || !this.view.clientWidth) return;
     const scale = this.zoom * Math.min((this.view.clientWidth - 24) / width, (this.view.clientHeight - 24) / height);
@@ -101,12 +106,13 @@ export class Phone {
     const parts = [];
     if (m.area) parts.push(box('area', [m.area[0] * width, m.area[1] * height,
       (m.area[2] - m.area[0]) * width, (m.area[3] - m.area[1]) * height]));
-    if (m.point && m.good?.length === 1) { // dim the rest, or a small button is easy to miss
+    if (!this.drawn && m.point && m.good?.length === 1) { // dim the rest, or a small button is easy to miss
       const pad = width / 40;
       const [x, y, w, tall] = m.good[0];
       parts.push(shape('path', 'shade', { 'fill-rule': 'evenodd', d: `M0 0h${width}v${height}H0z`
         + `M${x - pad} ${y - pad}h${w + 2 * pad}v${tall + 2 * pad}h${-w - 2 * pad}z` }));
     }
+    for (const b of m.had || []) parts.push(box('had', b));
     for (const b of m.good || []) parts.push(box('good', b));
     for (const b of m.bad || []) parts.push(box('bad', b));
     for (const [x, y, x2, y2] of m.falling || []) {
@@ -116,27 +122,129 @@ export class Phone {
       const [x1, y1, x2, y2] = m.arrow;
       parts.push(shape('line', 'draw', { x1, y1, x2, y2 }), shape('circle', 'point', { cx: x2, cy: y2, r: width / 60 }));
     }
-    if (m.point) parts.push(shape('circle', 'point', { cx: m.point[0], cy: m.point[1], r: width / 110 }));
-    if (this.drawn) parts.push(box('draw', this.drawn));
+    if (m.point && !this.drawn) parts.push(shape('circle', 'point', { cx: m.point[0], cy: m.point[1], r: width / 110 }));
+    if (this.drawn) {
+      const [x, y, w, tall] = this.drawn;
+      parts.push(box('draw', this.drawn));
+      if (!this.asking?.exact) {
+        const r = 5 * width / (this.sheet.clientWidth || width);
+        for (const [cx, cy] of [[x, y], [x + w, y], [x, y + tall], [x + w, y + tall]]) parts.push(shape('circle', 'handle', { cx, cy, r }));
+      }
+    }
     this.svg.replaceChildren(...parts);
   }
 
-  /** Lets the user draw a box. done(shot, box) is called with it, in screenshot pixels. */
-  pick(text, done, extra = []) {
-    this.asking = { done };
-    this.drawn = null;
-    this.ask.hidden = false;
+  /**
+   * Lets the user point at something: click it, or draw a box. Then they can correct the box.
+   * done(shot, box) is called with it, in screenshot pixels.
+   * exact: only a drawn box, used at once. stay: keeps asking. hit(shot, x, y): true if it took the click.
+   */
+  pick(text, done, extra = [], { exact = false, stay = false, hit = null } = {}) {
+    this.asking = { text, done, extra, exact, stay, hit };
+    this.setBox(null);
     this.sheet.classList.add('pick');
-    this.ask.replaceChildren(h('span.grow', null, this.count ? text : `${text}. Press Record first`),
-      ...extra, button('Cancel', () => this.endPick()));
-    this.paint();
+  }
+
+  /** Lets the user correct a box there is already. */
+  fix(shot, box, done) {
+    const before = this.asking;
+    this.show(shot);
+    this.asking = { text: '', extra: [], done, back: () => {
+      if (before) { this.asking = before; this.setBox(null); this.setZoom(1); } else this.endPick();
+    } };
+    this.sheet.classList.add('pick');
+    this.setBox([...box]);
+    this.focus();
   }
 
   endPick() {
-    this.asking = this.drawn = null;
-    this.ask.hidden = true;
+    this.asking = null;
+    this.setBox(null);
+    this.setZoom(1);
     this.sheet.classList.remove('pick');
+  }
+
+  /** The box as it is now. options: [boxes from small to big, which one]. */
+  setBox(drawn, options = null) {
+    this.drawn = drawn;
+    this.options = options;
+    this.drawAsk();
     this.paint();
+  }
+
+  drawAsk() {
+    const { asking, drawn, options } = this;
+    this.ask.hidden = !asking;
+    if (!asking) { this.ask.replaceChildren(); return; }
+    if (!drawn) {
+      this.ask.replaceChildren(h('span.grow', null, this.count ? asking.text : `${asking.text}. Press Record first`),
+        ...asking.extra, asking.stay ? '' : button('Cancel', () => this.endPick()));
+      return;
+    }
+    const step = (by) => {
+      const [boxes, at] = this.options || [];
+      if (boxes?.[at + by]) this.setBox([...boxes[at + by]], [boxes, at + by]);
+      else { // no other suggestion, so simply a bit bigger or smaller
+        const [x, y, w, tall] = this.drawn;
+        const [dx, dy] = [w, tall].map((v) => Math.max(1, Math.round(v * 0.06)) * by);
+        this.setBox(this.inside([x - dx, y - dy, w + 2 * dx, tall + 2 * dy]), this.options);
+      }
+      this.focus();
+    };
+    const next = button('Next', () => asking.done(this.index, this.drawn), 'next');
+    this.ask.replaceChildren(h('span.grow', null, 'Is the box right? Drag its sides, or click again'),
+      button('Smaller', () => step(-1)), button('Bigger', () => step(1)), next,
+      button('Cancel', () => {
+        if (asking.back) asking.back();
+        else if (asking.stay) { this.setBox(null); this.setZoom(1); } else this.endPick();
+      }));
+    if (!this.from) next.focus({ preventScroll: true });
+  }
+
+  /** Zooms in, so that a small box is easy to correct. */
+  focus() {
+    const { naturalWidth: width } = this.img;
+    if (!this.drawn || !width) return;
+    const [x, y, w, tall] = this.drawn;
+    const now = this.sheet.getBoundingClientRect().width / width;
+    const side = Math.max(w, tall) * now;
+    const room = Math.min(this.view.clientWidth, this.view.clientHeight);
+    if (side < 90 || side > 0.7 * room) this.setZoom(this.zoom * 150 / side);
+    const scale = this.sheet.getBoundingClientRect().width / width;
+    this.view.scrollLeft = (x + w / 2) * scale + 12 - this.view.clientWidth / 2;
+    this.view.scrollTop = (y + tall / 2) * scale + 12 - this.view.clientHeight / 2;
+  }
+
+  /** Keeps a box on the screenshot, and not too small. */
+  inside([x, y, w, tall]) {
+    const { naturalWidth: width, naturalHeight: height } = this.img;
+    const [wide, high] = [Math.max(8, Math.min(width, w)), Math.max(8, Math.min(height, tall))];
+    return [Math.max(0, Math.min(width - wide, x)), Math.max(0, Math.min(height - high, y)), wide, high].map(Math.round);
+  }
+
+  /** What a press here takes hold of: sides of the box (left, top, right, bottom), or all of it. */
+  grip(event) {
+    if (!this.drawn || this.asking?.exact) return null;
+    const scale = this.img.naturalWidth / this.sheet.getBoundingClientRect().width;
+    const [px, py] = this.at(event);
+    const [x, y, w, tall] = this.drawn;
+    const reach = 12 * scale;
+    const [inX, inY] = [Math.min(reach, w / 4), Math.min(reach, tall / 4)];
+    if (px < x - reach || px > x + w + reach || py < y - reach || py > y + tall + reach) return null;
+    const sides = [px < x + inX, py < y + inY, px > x + w - inX, py > y + tall - inY];
+    return { sides, all: !sides.includes(true) };
+  }
+
+  keys(event) {
+    if (!this.drawn || !this.el.isConnected || this.asking?.exact || [...document.querySelectorAll('dialog[open]')].some((d) => !d.contains(this.el))
+      || event.target.matches?.('input, select, textarea')) return;
+    const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!way) return;
+    event.preventDefault();
+    const by = Math.max(1, Math.round(this.img.naturalWidth / 720));
+    const [x, y, w, tall] = this.drawn;
+    const [dx, dy] = way.map((v) => v * by);
+    this.setBox(this.inside(event.shiftKey ? [x, y, w + dx, tall + dy] : [x + dx, y + dy, w, tall]));
   }
 
   at(event) {
@@ -150,21 +258,55 @@ export class Phone {
     if (!this.asking || event.button) return;
     event.preventDefault();
     try { this.sheet.setPointerCapture(event.pointerId); } catch { /* the pointer is gone already */ }
-    this.from = this.at(event);
+    this.from = { at: this.at(event), page: [event.clientX, event.clientY], grip: this.grip(event), box: this.drawn, moved: false };
   }
 
   drag(event) {
-    if (!this.from) return;
+    if (!this.from) {
+      const grip = this.asking ? this.grip(event) : null;
+      const [left, top, right, bottom] = grip?.sides ?? [];
+      const across = left || right;
+      this.sheet.style.cursor = !grip ? '' : grip.all ? 'move' : across && (top || bottom)
+        ? (left === top ? 'nwse-resize' : 'nesw-resize') : across ? 'ew-resize' : 'ns-resize';
+      return;
+    }
+    const { at: [a, b], page, grip, box: old } = this.from;
+    if (!this.from.moved && Math.hypot(event.clientX - page[0], event.clientY - page[1]) < 4) return; // still a click
+    this.from.moved = true;
     const [x, y] = this.at(event);
-    const [a, b] = this.from;
-    this.drawn = [Math.min(a, x), Math.min(b, y), Math.abs(x - a), Math.abs(y - b)];
+    if (!grip) this.drawn = [Math.min(a, x), Math.min(b, y), Math.abs(x - a), Math.abs(y - b)];
+    else if (grip.all) this.drawn = this.inside([old[0] + x - a, old[1] + y - b, old[2], old[3]]);
+    else {
+      let [left, top, right, bottom] = [old[0], old[1], old[0] + old[2], old[1] + old[3]];
+      if (grip.sides[0]) left = Math.min(right - 8, left + x - a);
+      if (grip.sides[1]) top = Math.min(bottom - 8, top + y - b);
+      if (grip.sides[2]) right = Math.max(left + 8, right + x - a);
+      if (grip.sides[3]) bottom = Math.max(top + 8, bottom + y - b);
+      this.drawn = this.inside([left, top, right - left, bottom - top]);
+    }
     this.paint();
   }
 
   up() {
-    if (!this.from) return;
+    const { from, asking } = this;
     this.from = null;
-    if (this.drawn && this.drawn[2] > 3 && this.drawn[3] > 3) this.asking?.done(this.index, this.drawn);
+    if (!from || !asking) return;
+    if (!from.moved) this.click(...from.at);
+    else if (this.drawn[2] < 8 || this.drawn[3] < 8) this.setBox(from.box);
+    else if (asking.exact) asking.done(this.index, this.drawn);
+    else { this.setBox(this.drawn); if (!from.grip) this.focus(); }
+  }
+
+  /** A click: the bot works out the box around what is there. */
+  async click(x, y) {
+    const { asking, index } = this;
+    if (asking.exact || asking.hit?.(index, x, y)) return;
+    const { id } = app.pulse.shots;
+    const answer = await attempt(() => api('point', { shot: index, x, y }));
+    if (!answer || this.asking !== asking || this.index !== index || app.pulse.shots.id !== id) return;
+    if (!answer.boxes.length) { toast('Could not tell what that is. Draw a box around it'); return; }
+    this.setBox([...answer.boxes[answer.best]], [answer.boxes, answer.best]);
+    this.focus();
   }
 }
 

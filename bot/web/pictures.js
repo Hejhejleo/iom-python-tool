@@ -27,7 +27,7 @@ function capture(text, options) {
     phone.pick(text, async (shot, box) => {
       const name = await keep(shot, box, options);
       if (name) close(name);
-    });
+    }, [], { stay: true });
     watching.add(phone);
     return h('div.stack', null, h('div.row', null, h('h2.grow', null, text), button('Close', () => close())), phone.el);
   }, true).finally(() => watching.clear());
@@ -77,7 +77,7 @@ function details(name) {
       !p.info.screen && h('p.small.soft', null, 'This is an old picture that does not know its screen size. Replace it if it is not found on your device.'),
       h('div.row', null, button('Replace', async () => {
         close();
-        if (await capture(`Draw the new ${title(name)}`, { group, base: short, replace: name, many: !used.some((u) => u.role.includes('taps')), anywhere: !p.info.area })) toast('Replaced');
+        if (await capture(`Click the new ${title(name)}`, { group, base: short, replace: name, many: !used.some((u) => u.role.includes('taps')), anywhere: !p.info.area })) toast('Replaced');
       }), h('span.grow'), button('Delete', async () => {
         if (used.length && !(await confirm(`Delete ${title(name)}?`,
           `${[...new Set(used.map((u) => u.macro))].join(', ')} still uses it and may stop working without it.`, 'Delete anyway', true))) return;
@@ -134,7 +134,7 @@ export function pictures(page, options) {
     h('div.row.wrap', null, h('div.grow', { style: 'min-width: 300px' }, h('h1', null, 'Pictures'),
       h('p.soft', null, 'The bot recognises things in the game by these. It only taps what looks like one of them.')),
     lookButton, button('+ Add icons', () => app.go('icons'), 'main'), button('+ Never tap this', async () => {
-      if (await capture('Draw a box around something it must never tap', { group: 'never', base: 'no_go', many: true, anywhere: true })) toast('It will never tap that');
+      if (await capture('Click something it must never tap', { group: 'never', base: 'no_go', many: true, anywhere: true })) toast('It will never tap that');
     })),
     h('div.row.wrap', null, filter, h('input', { type: 'search', placeholder: 'Search pictures', 'aria-label': 'Search pictures',
       oninput: (e) => { text = e.target.value.toLowerCase().replaceAll('_', ' '); draw(); } })),

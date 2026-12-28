@@ -11,7 +11,7 @@ import time
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from . import capture, config, finder, macros, vision
+from . import capture, config, finder, macros, pointer, vision
 from .collect import Collector
 from .config import ConfigError
 from .device import Device
@@ -223,6 +223,15 @@ class Studio:
         """Do not offer the first setup again on this machine."""
         config.save_local({"welcome": False})
         self.revision += 1
+
+    def point(self, shot, x, y):
+        """The boxes that a click at x, y may mean, from small to big."""
+        img = self._shot(shot)
+        x, y = int(x), int(y)
+        if not (0 <= x < img.shape[1] and 0 <= y < img.shape[0]):
+            raise ConfigError("That is not on the screenshot")
+        found, best = pointer.boxes(img, x, y)
+        return {"boxes": found, "best": best}
 
     def inspect(self, shot, box, anywhere=False):
         """Would this piece work well as a picture?"""
