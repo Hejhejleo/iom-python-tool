@@ -1,0 +1,27 @@
+{
+  "note": "The Christmas event: ores along the path, and falling snowflakes.",
+  "enabled": true,
+  "every": 0.1,
+  "under": "event",
+  "when": "event/fight",
+  "collect": {
+    "area": [
+      0.117,
+      0.249,
+      0.883,
+      0.865
+    ],
+    "still": [
+      "christmas/bauble_gold",
+      "christmas/milk_gold",
+      "christmas/gingerbread_gold",
+      "christmas/bell",
+      "christmas/gingerbread",
+      "christmas/milk",
+      "christmas/bauble"
+    ],
+    "falling": [
+      "christmas/flake_*"
+    ]
+  }
+}

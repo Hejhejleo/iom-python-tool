@@ -1,22 +1,147 @@
 # Obelisk Bot
 
-    pip install -r requirements.txt
-    python main.py                      # control window
-    python main.py crop snow/flake1     # capture a template image
+Runs on Windows, macOS and Linux, with an emulator or a real Android phone.
 
-Set `adb` and `device` in config.json. Dry run is on at first.
+    python -m pip install -r requirements.txt
+    python main.py          # the window
+    python main.py run      # no window, Ctrl+C stops
+    python main.py check    # what does it recognise right now? also writes screen.png
 
-## Add a feature
-1. Create bot/features/ads.py:
+It finds adb and the emulator by itself. On a phone, switch on USB debugging and accept the prompt.
 
-        from .base import Feature
+The window is a page that only this computer can open. With Edge or Chrome it gets a window of its
+own, otherwise it opens in your browser. Closing it stops the bot.
 
-        class Ads(Feature):
-            name = "ads"
-            interval = 60
+**Practice is on at first**: the bot only says what it would tap. Choose **Real taps** at the top
+when the log looks right.
 
-            def tick(self):
-                self.device.tap(100, 200)
+## How it works
+- A **picture** is a small piece of a screenshot. It is how the bot recognises things.
+- A **macro** says in which order to tap which pictures. A **collector** keeps tapping everything
+  that looks like its pictures. Both are in the list on the first page, with a switch.
+- **What it does** shows any of them in words and pictures. **Edit** changes it.
 
-2. Add `"ads": {"enabled": false}` under "features" in config.json.
-3. Restart. A checkbox appears automatically.
+## Add icons
+The bot can build your library of pictures for you, one screen of the game at a time. It offers this
+the first time, but you can skip it, and use **+ Add icons** whenever you like. Do only the screens
+you want to use.
+1. Choose which screen it is, and open it in the game.
+2. Press **Find icons**. The bot watches for a few seconds and shows what it found. It taps nothing.
+3. Tick what you want to keep. Names are optional. Tick **Never tap this** for buttons that cost
+   something. Pictures you have already are not shown again, so this also shows what is new.
+4. Go on to a collector or macro with them, or do another screen.
+
+It looks for things that stand out and stay in place, that there are several of, or that fall. It
+does not know what they are, so enemies and scenery show up too. Missing something? Draw a box
+around it in a macro or collector.
+
+## Make something new
+Press **+ New** and choose *Press buttons* or *Collect things*. Then:
+1. Press **Record**, do it once by hand in the game, and stop the recording.
+2. **Its screen**: draw a box around something only that screen has, such as its title.
+3. Press buttons: **+ Add a step** for each button. Click a step for more, such as what must appear
+   after it.
+   Collect things: draw where it may tap, then a close box around each kind of ore (stays still)
+   and snowflake (falls). **Find them for me** suggests them from your recording. Gold versions need
+   their own picture.
+4. **Test** tries it on your recording and shows where it would tap. Nothing gets tapped.
+5. **Save**, then switch it on.
+
+If you change something while the bot runs, it asks whether to use the new version.
+
+## Pictures
+The **Pictures** page shows them all, and what uses them. Click one to rename, replace or delete it,
+or to change how exactly it must match. Renaming also changes the macros that use it. Deleting can
+be undone until you close the window. After that it is still in the folder `.trash`.
+
+**Find on the screen now** shows which ones the bot recognises at this moment. Something is not
+found? Replace its picture. Good pictures never change: no numbers, timers or moving background.
+
+**Never tap this** is for things such as prices and "buy" buttons. Macros and collectors do not tap
+on them or right next to them.
+
+## Add something, by hand
+A macro is a file in `macros/`. See `freebies.json` for a real one.
+
+    {
+      "enabled": true,
+      "every": 120,
+      "when": "shop/title",
+      "steps": [
+        {"tap": "shop/claim", "not_like": "shop/buy", "then_gone": "shop/claim"},
+        {"tap": "shop/close"}
+      ]
+    }
+
+`shop/claim` is `templates/shop/claim.png`. Names may use `*`, or be a list: any of them will do.
+Names starting with `@` are checks written in Python, such as `@snow_field`.
+
+| Macro | |
+|---|---|
+| `every` | seconds between runs |
+| `when`, `unless` | only start if this is / is not on screen |
+| `under` | only run while this feature or macro is on |
+| `threshold` | how alike images must be, 0 to 1 (0.9) |
+| `max_taps` | most taps and swipes in one run (10) |
+
+| Step | |
+|---|---|
+| `tap` | tap this image. Not there? The macro ends |
+| `wait_for` | wait until this image is there |
+| `swipe` | `[x1, y1, x2, y2]`, each 0 to 1. Needs `when` or `if`. With `repeat` and `unless` it scrolls until something is found |
+| `wait` | seconds to wait, alone or after a tap (1) |
+| `if`, `unless` | skip the step if this is not / is on screen |
+| `optional` | go on if the image is not there |
+| `repeat` | tap or swipe up to this many times |
+| `offset` | `[x, y]` pixels next to the image. Can also be in the image's .json |
+| `not_like` | do not tap if this look-alike fits better |
+| `pick` | `"best"` taps the best of several. Normally it taps none of them |
+| `then_see`, `then_gone` | what must change after the tap, within `timeout` seconds (5) |
+| `threshold`, `colour` | matching for this step. `"colour": false` ignores colours |
+| `steady` | `false` taps things that move |
+| `ms` | how long a swipe takes (400) |
+
+`note` can hold a comment anywhere.
+
+A collector has `collect` instead of `steps`. The window writes most of it, the rest is for fine-tuning:
+
+| Collect | |
+|---|---|
+| `area` | `[left, top, right, bottom]`, each 0 to 1 |
+| `still`, `falling` | the images |
+| `still_threshold`, `falling_threshold` | how alike, 0 to 1 (0.75 and 0.5) |
+| `fall_speed` | slowest and fastest, in pixels per second on a 900 wide screen ([70, 230]) |
+| `taps_per_look` | ores tapped per screenshot (4) |
+
+## What keeps it from tapping the wrong thing
+Macros have no blind taps. The image must be in the place where it was captured, with the right
+shape and colours, only once, and still there in a second screenshot. The game must be the open app.
+
+Never-tap pictures are in `templates/never`. One can also stop all taps while it is showing, which
+is useful for "Are you sure?" popups: click it on the Pictures page.
+
+A macro that fails 3 times in a row switches itself off until the next Start.
+
+Collectors tap only inside their area, on their screen, and respect the never-tap pictures. They tap from
+one screenshot, so they skip the second look.
+
+`baubles` and `snowflakes` are older Python features for the blue version of the Christmas event.
+They tap by colour, only on the snow field, and do not use these checks.
+
+## Settings
+`config.json` is shared. `config.local.json` is only for this machine, is not in git, and wins:
+
+    {"adb": "C:\\path\\to\\adb.exe", "device": "127.0.0.1:16416"}
+
+`OBELISK_ADB` and `OBELISK_DEVICE` do the same as environment variables. `display` is only needed
+when the emulator has several and the right one is not found.
+
+## Other screen sizes
+New images remember the screen size they were captured on and are resized to fit. The first images
+do not, so capture them again if `check` cannot find them.
+
+## Harder things
+Write a class in `bot/features/`, like `baubles.py`. It shows up by itself. A function marked
+`@detector` can be used in macros as `@its_name`.
+
+    python -m unittest discover tests

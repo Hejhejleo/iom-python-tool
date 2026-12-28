@@ -1,28 +1,21 @@
 {
-  "adb": "C:\\Program Files\\Netease\\MuMuPlayerGlobal-12.0\\shell\\adb.exe",
-  "device": "127.0.0.1:16416",
-  "dry_run": false,
+  "adb": "auto",
+  "device": "auto",
+  "display": "auto",
+  "game": "com.checkbox.minershminer",
+  "dry_run": true,
+  "safety": {
+    "only_when_game_is_open": true,
+    "max_taps_per_run": 10,
+    "strikes": 3
+  },
   "features": {
     "snowflakes": {
       "enabled": true,
       "interval": 0.2,
-      "threshold": 0.7,
-      "lead_y": 8,
-      "play_area": [
-        0.14,
-        0.82
-      ]
+      "lead_time": 0.3,
+      "play_area": [0.14, 0.82]
     },
-    "freebies": {
-      "enabled": true,
-      "interval": 120,
-      "threshold": 0.8
-    },
-    "baubles": {
-      "enabled": true
-    },
-    "event": {
-      "enabled": true
-    }
+    "baubles": {"enabled": true}
   }
 }

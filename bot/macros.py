@@ -1,0 +1,296 @@
+"""Macros: small JSON files in macros/ that say what to tap, and when.
+
+A macro only ever taps an image it can see. Before each tap it checks that:
+  1. the macro's own screen is open ("when" / "unless")
+  2. the image is there, in the right place, with the right colours
+  3. there is only one of it, and no "not_like" image fits better
+  4. nothing from templates/never is on or right next to it
+  5. it is still there, in the same spot, in a second screenshot
+README.md lists every option.
+"""
+import difflib
+import time
+
+from . import vision
+from .config import ROOT, ConfigError, read_json
+from .features.base import DETECTORS, Feature
+
+FOLDER = ROOT / "macros"
+MACRO_KEYS = {"note", "enabled", "every", "under", "when", "unless", "threshold",
+              "max_taps", "steps", "collect"}
+ACTIONS = ("tap", "wait_for", "swipe", "wait")
+STEP_KEYS = {"note", "tap", "wait_for", "swipe", "wait", "if", "unless", "offset", "repeat",
+             "optional", "pick", "not_like", "threshold", "colour", "steady", "then_see",
+             "then_gone", "timeout", "ms"}
+
+
+class Done(Exception):
+    """Nothing more to do this round. Not a problem."""
+
+
+class Failed(Exception):
+    """The game did not react as the macro expected."""
+
+
+def names(value):
+    return [value] if isinstance(value, str) else list(value or [])
+
+
+def check_keys(where, given, allowed):
+    for key in given:
+        if key not in allowed:
+            close = difflib.get_close_matches(key, allowed, 1)
+            raise ConfigError(f'{where}: unknown "{key}"'
+                              + (f', did you mean "{close[0]}"?' if close else ""))
+
+
+class Macro(Feature):
+    def __init__(self, path, device, settings, log, safety):
+        self.name = path.stem
+        data = read_json(path)
+        if not isinstance(data, dict):
+            raise ConfigError(f"{self.name}: must be one {{...}} block")
+        check_keys(self.name, data, MACRO_KEYS)
+        self.parent = data.get("under")
+        self.interval = data.get("every", 60)
+        super().__init__(device, {"enabled": data.get("enabled", False), **settings}, log)
+        self.when, self.unless = names(data.get("when")), names(data.get("unless"))
+        self.threshold = data.get("threshold")
+        self.max_taps = data.get("max_taps", safety.get("max_taps_per_run", 10))
+        self.max_strikes = safety.get("strikes", 3)
+        self.strikes = self.taps = 0
+        self.templates = {}
+        self.steps = data.get("steps") or []
+        self.collect = data.get("collect")
+        self._validate()
+        self.never = vision.load("never/*")
+
+    # Checking the file, so mistakes show up at Start and not halfway through.
+
+    def _validate(self):
+        if not self.steps:
+            raise ConfigError(f"{self.name}: has no steps")
+        self._load(self.name, self.when + self.unless)
+        for number, step in enumerate(self.steps, 1):
+            where = f"{self.name}, step {number}"
+            check_keys(where, step, STEP_KEYS)
+            actions = [a for a in ACTIONS[:3] if a in step]
+            if len(actions) > 1 or not (actions or "wait" in step):
+                raise ConfigError(f"{where}: needs one of {', '.join(ACTIONS)}")
+            if "swipe" in step:
+                if not (self.when or "if" in step):
+                    raise ConfigError(f'{where}: a swipe is blind, so say where with "when" or "if"')
+                if len(step["swipe"]) != 4 or not all(0 <= n <= 1 for n in step["swipe"]):
+                    raise ConfigError(f"{where}: swipe is [x1, y1, x2, y2], each 0 to 1")
+            if step.get("pick", "only") not in ("only", "best"):
+                raise ConfigError(f'{where}: pick is "only" or "best"')
+            for key in ("tap", "wait_for", "if", "unless", "not_like", "then_see", "then_gone"):
+                self._load(where, names(step.get(key)))
+
+    def _load(self, where, wanted):
+        for name in wanted:
+            if name.startswith("@"):
+                if name not in DETECTORS:
+                    raise ConfigError(f"{where}: no detector {name}. There is {', '.join(DETECTORS)}")
+            elif name not in self.templates:
+                self.templates[name] = vision.load(name)
+                if not self.templates[name]:
+                    raise ConfigError(f"{where}: no image templates/{name}.png")
+
+    # Looking
+
+    def hits(self, img, wanted, step=None):
+        """Every place where one of the images is, best first."""
+        step = step or {}
+        found = []
+        for name in wanted:
+            for template in self.templates[name]:
+                found += vision.find(img, template, step.get("threshold", self.threshold),
+                                     step.get("colour"))
+        kept = []
+        for hit in sorted(found, key=lambda h: -h.score):
+            if not any(hit.near(k) for k in kept):
+                kept.append(hit)
+        return kept
+
+    def sees(self, img, wanted):
+        return any(DETECTORS[n](img) if n.startswith("@") else self.hits(img, [n])
+                   for n in names(wanted))
+
+    def right_screen(self, img):
+        return not (self.when and not self.sees(img, self.when)
+                    or self.unless and self.sees(img, self.unless))
+
+    def target(self, img, step):
+        """The one thing this step may tap, or None."""
+        hits = self.hits(img, names(step["tap"]), step)
+        for other in self.hits(img, names(step.get("not_like")), {"threshold": 0.7}):
+            hits = [h for h in hits if not (h.near(other) and other.score >= h.score)]
+        if len(hits) > 1 and step.get("pick", "only") == "only":
+            self.log(f"{self.name}: {len(hits)} look-alikes of {step['tap']}, not tapping")
+            return None
+        return hits[0] if hits else None
+
+    def point(self, hit, step):
+        """Where to tap for this hit. Offsets are in template pixels, so they follow its size."""
+        original = next(t for n in names(step["tap"]) for t in self.templates[n]
+                        if t.name == hit.name)
+        dx, dy = original.info.get("offset", step.get("offset", (0, 0)))
+        scale = hit.w / original.img.shape[1]
+        return round(hit.x + dx * scale), round(hit.y + dy * scale)
+
+    def no_go(self, img):
+        """Every templates/never image on screen, and whether it blocks everything."""
+        return [(hit, template.info.get("blocks") == "screen")
+                for template in self.never for hit in vision.find(img, template)]
+
+    @staticmethod
+    def forbidden(no_go, x, y, w, h):
+        """Name of a templates/never image that blocks tapping a w x h thing here, if any."""
+        for bad, whole_screen in no_go:
+            if whole_screen or (abs(bad.x - x) < (bad.w + w * 1.5) / 2
+                                and abs(bad.y - y) < (bad.h + h * 1.5) / 2):
+                return bad.name
+        return None
+
+    # Doing
+
+    def start(self):
+        super().start()
+        self.strikes = 0
+
+    def tick(self):
+        self.taps = 0
+        try:
+            if not self.right_screen(self.device.screen()):
+                return
+            for step in self.steps:
+                self._step(step)
+        except Done:
+            pass
+        except Failed as problem:
+            self.strikes += 1
+            self.log(f"{self.name}: {problem}")
+            if self.strikes >= self.max_strikes:
+                self.enabled = False
+                self.log(f"{self.name}: switched off after {self.strikes} problems in a row. "
+                         "Press Start to try again")
+            return
+        if self.taps:
+            self.strikes = 0
+
+    def _step(self, step):
+        if not self._applies(step):
+            return
+        if "tap" in step:
+            for count in range(step.get("repeat", 1)):
+                if not self._tap(step):
+                    if count == 0 and not step.get("optional"):
+                        raise Done
+                    return
+        elif "wait_for" in step:
+            if not self._until(step["wait_for"], True, step.get("timeout", 5)):
+                if step.get("optional"):
+                    return
+                raise Failed(f"{step['wait_for']} did not appear")
+        elif "swipe" in step:
+            # Repeats until "if" or "unless" says it is far enough.
+            self._swipe(step)
+            for _ in range(step.get("repeat", 1) - 1):
+                if not self._applies(step):
+                    break
+                self._swipe(step)
+        else:
+            self.device.wait(step["wait"])
+
+    def _applies(self, step):
+        return ("if" not in step and "unless" not in step
+                or self.applies(step, self.device.screen()))
+
+    def applies(self, step, img):
+        return not ("if" in step and not self.sees(img, step["if"])
+                    or "unless" in step and self.sees(img, step["unless"]))
+
+    def _tap(self, step):
+        img = self.device.screen()
+        hit = self.target(img, step)
+        if hit and step.get("steady", True):
+            before, img = hit, self.device.screen()
+            hit = self.target(img, step)
+            if hit and max(abs(hit.x - before.x), abs(hit.y - before.y)) > 5:
+                self.log(f"{self.name}: {hit.name} is moving, not tapping")
+                hit = None
+        if not hit:
+            return False
+
+        x, y = self.point(hit, step)
+        height, width = img.shape[:2]
+        if not (0 <= x < width and 0 <= y < height):
+            raise Failed(f"{hit.name} plus its offset is off the screen")
+        bad = self.forbidden(self.no_go(img), x, y, hit.w, hit.h)
+        if bad:
+            raise Failed(f"{bad} is in the way, not tapping {hit.name}")
+        self._count()
+        self.log(f"{self.name}: {hit.name} ({hit.score:.2f})")
+        self.device.tap(x, y)
+        self._after()
+
+        self.device.wait(step.get("wait", 1.0))
+        timeout = step.get("timeout", 5)
+        if "then_see" in step and not self._until(step["then_see"], True, timeout):
+            raise Failed(f"tapped {hit.name}, but {step['then_see']} did not appear")
+        if "then_gone" in step and not self._until(step["then_gone"], False, timeout):
+            raise Failed(f"tapped {hit.name}, but {step['then_gone']} is still there")
+        return True
+
+    def _swipe(self, step):
+        img = self.device.screen()
+        # "if" was checked just now. "when" may be out of date after earlier steps.
+        if "if" not in step and not self.right_screen(img):
+            raise Failed("not on the right screen for the swipe")
+        for template in self.never:
+            if template.info.get("blocks") == "screen" and vision.find(img, template):
+                raise Failed(f"{template.name} is in the way, not swiping")
+        height, width = img.shape[:2]
+        x1, y1, x2, y2 = step["swipe"]
+        self._count()
+        self.device.swipe(int(x1 * (width - 1)), int(y1 * (height - 1)),
+                          int(x2 * (width - 1)), int(y2 * (height - 1)), step.get("ms", 400))
+        self._after()
+        self.device.wait(step.get("wait", 1.0))
+
+    def _count(self):
+        if self.taps >= self.max_taps:
+            raise Failed(f"stopped at its limit of {self.max_taps} taps")
+        self.taps += 1
+
+    def _after(self):
+        if self.device.dry_run:
+            # Nothing was pressed, so the next screen will never come.
+            self.log(f"{self.name}: practice ends at the first tap")
+            raise Done
+
+    def _until(self, wanted, visible, timeout):
+        end = time.monotonic() + timeout
+        while True:
+            if self.sees(self.device.screen(), wanted) == visible:
+                return True
+            if time.monotonic() >= end:
+                return False
+            self.device.wait(0.3)
+
+
+def load_macros(device, data, log, broken=None):
+    """All usable macros. A broken one is reported, noted in broken, and left out."""
+    from .collect import Collector  # it builds on Macro
+    macros = []
+    for path in sorted(FOLDER.glob("*.json")):
+        try:
+            kind = Collector if "collect" in read_json(path) else Macro
+            macros.append(kind(path, device, data["features"].get(path.stem, {}), log,
+                               data.get("safety", {})))
+        except (ConfigError, TypeError, ValueError) as error:
+            log(f"macro left out: {error}")
+            if broken is not None:
+                broken[path.stem] = str(error)
+    return macros

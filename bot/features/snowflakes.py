@@ -4,6 +4,7 @@ import cv2
 import numpy as np
 
 from .base import Feature
+from .baubles import snow_field
 
 
 def detect(img, top, bottom):
@@ -21,6 +22,7 @@ def detect(img, top, bottom):
 
 
 class Snowflakes(Feature):
+    """Taps falling snowflakes in the blue version of the Christmas event, by colour."""
     name = "snowflakes"
     parent = "event"
 
@@ -31,6 +33,10 @@ class Snowflakes(Feature):
     def tick(self):
         now = time.monotonic()
         img = self.device.screen()
+        # Shops and menus have light blue things too.
+        if not snow_field(img):
+            self.previous = []
+            return
         top, bottom = (int(p * img.shape[0])
                        for p in self.settings.get("play_area", [0.14, 0.82]))
         current = detect(img, top, bottom)
