@@ -16,7 +16,8 @@ Working on the code, or an AI agent? See [AGENTS.md](AGENTS.md).
 3. Choose what it should do, such as *Claim the freebies*, *Open the event and stay in it* or *Collect
    ores and falling things*. It asks a few questions, and you click the answers in the game's own
    pictures.
-4. Press **Start**.
+4. Press **Try it** to see it work once, step by step.
+5. Press **Start**.
 
 The bot starts empty. Everything it knows comes from your own screen, so it fits your device. What you
 make stays on your computer, in `macros/` and `templates/`, and is not in git.
@@ -24,8 +25,17 @@ make stays on your computer, in `macros/` and `templates/`, and is not in git.
 The window is a page that only this computer can open. With Edge or Chrome it gets a window of its
 own, otherwise it opens in your browser. Closing it stops the bot.
 
-**Practice is on at first**: the bot only says what it would tap. Choose **Real taps** at the top
-when the log looks right.
+**Start really taps**, everything that is switched on. So try each new macro once first.
+
+## Try it
+**Try it** runs one macro one time in the game, and tells about every step: what it saw, how alike it was,
+where it tapped, and why it stopped. Click a line to see the screenshot of that moment, with a red dot
+where it tapped or an arrow where it scrolled. A red box is what came closest when it found nothing.
+
+- **Ask me before every tap** shows the next tap first, and waits for your yes.
+- A collector has no end, so it runs for 10 seconds.
+- The screenshots stay on the right when you press **Edit**, so you can pick a better picture from them.
+  They take the place of your last recording.
 
 ## How it works
 - A **picture** is a small piece of a screenshot. It is how the bot recognises things.
@@ -40,7 +50,7 @@ The bot can look for icons by itself, one screen of the game at a time: **Pictur
 You do not need this for the guides, which collect the pictures they need.
 1. Choose which screen it is, and open it in the game.
 2. Press **Find icons**. The bot watches for a few seconds and shows what it found. It taps nothing.
-3. Tick what you want to keep. Names are optional. Tick **Never tap this** for buttons that cost
+3. Tick what you want to keep, and say what it is, such as *gold ore*. Tick **Never tap this** for buttons that cost
    something. Pictures you have already are not shown again, so this also shows what is new.
 4. Go on to a collector or macro with them, or do another screen.
 
@@ -54,7 +64,11 @@ it. The bot works out the box around it. Is the box wrong?
 - Arrow keys move it a little. With Shift they change its size.
 - Or draw the box yourself.
 
-**Fix the box** does the same for an icon it found. **Click them myself** skips the search.
+**Not a box?** Press **Cut out its shape**. The bot finds the outline, and what is pink does not count.
+Drag over it to **Take away** more, or to **Add back**. What is behind the thing then no longer
+matters, which is good for ores, baubles and anything else on scenery that changes.
+
+**Box or shape** does the same for an icon it found. **Click them myself** skips the search.
 
 ## Make something without a guide
 Press **+ New**, and choose *press buttons* or *collect things* at the bottom. Then:
@@ -71,7 +85,12 @@ Press **+ New**, and choose *press buttons* or *collect things* at the bottom. T
 If you change something while the bot runs, it asks whether to use the new version.
 
 ## Pictures
-The **Pictures** page shows them all, and what uses them. Click one to rename, replace or delete it,
+Pictures are kept per screen of the game, and named after what they show: *Shop › claim button* is
+`templates/shop/claim_button.png`. The guides name most of them by themselves. When you pick something
+the bot has already, it offers that one, and everywhere you need a picture you can choose
+**one you have** too.
+
+The **Pictures** page shows them all, and what uses them. Click one to rename, move it to another screen, replace or delete it,
 or to change how exactly it must match. Renaming also changes the macros that use it. Deleting can
 be undone until you close the window. After that it is still in the folder `.trash`.
 
@@ -94,7 +113,7 @@ A macro is a file in `macros/`.
       ]
     }
 
-`shop/claim` is `templates/shop/claim.png`. Names may use `*`, or be a list: any of them will do.
+`shop/claim` is `templates/shop/claim.png`. See-through parts of the png do not count. Names may use `*`, or be a list: any of them will do.
 Names starting with `@` are checks written in Python.
 
 | Macro | |
@@ -171,6 +190,8 @@ comes out, where `$name` is the answer to the question with that `key`.
 | `anywhere` | it can be anywhere on the screen, such as in a list that scrolls |
 | `screen` | not asked for macros inside a menu |
 | `find` | offers **Find them for me** |
+| `save_as` | the picture's name, such as `shop/claim_button`. Without it the user is asked |
+| `name` | without `save_as`: what to suggest, `button`, `title` or `label` |
 
 The step `{"scroll_to": "$goal", "while": "$place"}` scrolls up and then down until `goal` shows.
 

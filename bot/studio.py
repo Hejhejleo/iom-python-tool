@@ -2,6 +2,8 @@
 
 It works on the same files you can edit by hand: macros/*.json and templates/*/*.png.
 """
+import base64
+import binascii
 import collections
 import re
 import shutil
@@ -11,6 +13,9 @@ import time
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+import cv2
+import numpy as np
+
 from . import connection, capture, config, finder, macros, pointer, vision
 from .collect import Collector
 from .config import ConfigError
@@ -19,6 +24,7 @@ from .engine import Engine, Session
 from .features.base import DETECTORS
 from .record import Recorder, Shots
 from .rehearse import boxes, preview, rehearse
+from .trial import Trial
 
 TRASH = config.ROOT / ".trash"
 GUIDES = config.ROOT / "guides"
@@ -34,6 +40,20 @@ def macro_path(name):
     if not isinstance(name, str) or not re.fullmatch(r"[\w-]+", name) or name == "never":
         raise ConfigError("Use only letters, numbers, _ and - in the name")
     return macros.FOLDER / f"{name}.json"
+
+
+def read_mask(text):
+    """A shape as the page sends it: a png in a data address, see-through where nothing is."""
+    if text is None:
+        return None
+    try:
+        data = base64.b64decode(str(text).split(",")[-1], validate=True)
+        img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+    except (binascii.Error, cv2.error):
+        img = None
+    if img is None or img.ndim != 3 or img.shape[2] != 4:
+        raise ConfigError("That shape cannot be read. Cut it out again")
+    return np.where(img[:, :, 3] > 127, 255, 0).astype(np.uint8)
 
 
 def walk(value, change):
@@ -53,6 +73,7 @@ class Studio:
         self.engine = Engine(self.log)
         self.shots, self.times, self.shots_id = Shots(), [], 0
         self.recorder = None
+        self.trial = None     # the last thing that was tried once
         self.revision = 0     # goes up when files changed, so the page reads them again
         self.stale = False    # changed since the bot was started
         self.deleted = {}     # what Undo can bring back
@@ -78,6 +99,8 @@ class Studio:
                 "device": Device.link,
                 "recording": bool(recorder and recorder.running),
                 "recorded": len(recorder.shots) if recorder else 0,
+                "trial": self.trial and {"name": self.trial.name, "state": self.trial.state,
+                                         "version": self.trial.version},
                 "shots": {"id": self.shots_id, "count": len(self.shots)}}
 
     def state(self):
@@ -98,7 +121,7 @@ class Studio:
         for name, error in session.broken.items():
             items.append({"name": name, "kind": "broken", "error": error, "enabled": False,
                           "data": None, "parent": None})
-        return {"items": items, "pictures": self._pictures(), "dry_run": session.device.dry_run,
+        return {"items": items, "pictures": self._pictures(),
                 "guides": self._guides(),
                 "checks": {name: (f.__doc__ or "").strip() for name, f in DETECTORS.items()}}
 
@@ -197,6 +220,7 @@ class Studio:
     # Running
 
     def start(self):
+        self._not_while_trying()
         self.engine.start()
         self.stale = False
         self.revision += 1
@@ -215,19 +239,39 @@ class Studio:
         config.save_local({"features": {name: {"enabled": on}}})
         self.revision += 1
 
-    def set_dry_run(self, on):
-        on = bool(on)
-        if self.engine.running:
-            self.engine.session.device.dry_run = on
-        config.save_local({"dry_run": on})
-        self.log("practice: nothing gets tapped" if on else "real taps are on")
-        self.revision += 1
+    # Try it: one round, step by step
+
+    def _not_while_trying(self):
+        if self.trial and self.trial.running:
+            raise ConfigError(f"It is trying {self.trial.name} now. Stop that first")
+
+    def try_once(self, name, careful=False):
+        """Runs a saved macro one time, for real. careful: asks before every tap."""
+        macro_path(name)
+        self._not_while_trying()
+        if self.engine.running or self.recorder and self.recorder.running:
+            raise ConfigError("Stop the bot first")
+        self.trial = Trial(name, bool(careful), self.log)
+        self._use(self.trial.shots, self.trial.times)  # so they can be shown, and picked from
+
+    def trial_look(self):
+        return self.trial.look() if self.trial else {}
+
+    def trial_go(self):
+        """Yes to the tap it asks about."""
+        if self.trial:
+            self.trial.answered.set()
+
+    def trial_stop(self):
+        if self.trial:
+            self.trial.stop()
 
     # Screenshots
 
     def record(self):
         if self.recorder and self.recorder.running:
             raise ConfigError("Already recording")
+        self._not_while_trying()
         self.recorder = Recorder(self.log)
 
     def stop_recording(self):
@@ -249,6 +293,7 @@ class Studio:
 
     def snap(self):
         """One screenshot, right now."""
+        self._not_while_trying()
         device = Device(config.load(), self.log)
         device.connect()
         img = device.screen()
@@ -291,11 +336,13 @@ class Studio:
                 if picture_path(name).exists() or names.count(name) > 1:
                     raise ConfigError(f"There already is a picture called {name}")
             for icon in icons:
-                capture.cut(self._shot(icon["shot"]), icon["box"])  # complains if it is no good
+                capture.cut(self._shot(icon["shot"]), icon["box"],  # complains if it is no good
+                            mask=read_mask(icon.get("mask")))
             for icon in icons:
                 name = icon["name"]
                 capture.save(self._shot(icon["shot"]), icon["box"], name,
-                             icon.get("anywhere", False) or name.startswith("never/"))
+                             icon.get("anywhere", False) or name.startswith("never/"),
+                             read_mask(icon.get("mask")))
             self.changed()
         return {"names": names}
 
@@ -308,23 +355,49 @@ class Studio:
         found, best = pointer.boxes(img, x, y)
         return {"boxes": found, "best": best}
 
-    def inspect(self, shot, box, anywhere=False, quick=False):
-        """Would this piece work well as a picture? quick: only look at its own screenshot."""
+    def outline(self, shot, box):
+        """The shape of the thing in this box, for the page to show and change."""
         img = self._shot(shot)
-        piece, info = capture.cut(img, [int(n) for n in box], anywhere)
+        x, y, w, h = (int(n) for n in box)
+        if x < 0 or y < 0 or w < 8 or h < 8 or x + w > img.shape[1] or y + h > img.shape[0]:
+            raise ConfigError("That box is too small, or not on the screenshot")
+        shape = pointer.outline(img, (x, y, w, h))
+        png = cv2.imencode(".png", np.dstack([np.full((h, w, 3), 255, np.uint8), shape]))[1]
+        return {"mask": "data:image/png;base64," + base64.b64encode(png).decode()}
+
+    def _twin(self, img, box, anywhere):
+        """A picture there is already that shows the same thing, and works in this place."""
+        height, width = img.shape[:2]
+        x, y, w, h = box
+        for template in vision.load_all(lambda _text: None):
+            area = template.info.get("area")
+            if template.name.startswith("never/") or anywhere and area:
+                continue
+            tall, wide = template.scaled(width, height).shape[:2]
+            if not (0.75 < wide / w < 1.33 and 0.75 < tall / h < 1.33):
+                continue
+            for hit in vision.find(img, template):
+                if abs(hit.x - x - w / 2) < w / 4 and abs(hit.y - y - h / 2) < h / 4:
+                    return template.name
+        return None
+
+    def inspect(self, shot, box, anywhere=False, quick=False, mask=None):
+        """Would this piece work well as a picture? quick: only look at its own screenshot."""
+        img, box = self._shot(shot), [int(n) for n in box]
+        piece, info = capture.cut(img, box, anywhere, read_mask(mask))
         template = vision.Template(Path("new/picture.png"), piece, info)
         others = [] if quick else range(0, len(self.shots), max(1, len(self.shots) // 12))
-        return {"places": boxes(vision.find(img, template)),
+        return {"places": boxes(vision.find(img, template)), "same": self._twin(img, box, anywhere),
                 "seen": sum(bool(vision.find(self.shots[i], template)) for i in others),
                 "looked": len(others)}
 
-    def save_picture(self, name, shot, box, anywhere=False, replace=False):
+    def save_picture(self, name, shot, box, anywhere=False, replace=False, mask=None):
         path = picture_path(name)
         with self.lock:
             if path.exists() and not replace:
                 raise ConfigError(f"There already is a picture called {name}")
             capture.save(self._shot(shot), [int(n) for n in box], name,
-                         anywhere or name.startswith("never/"))
+                         anywhere or name.startswith("never/"), read_mask(mask))
             self.changed()
 
     def set_picture(self, name, values):

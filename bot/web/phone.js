@@ -8,12 +8,14 @@ const shape = (tag, kind, attributes) => {
   for (const [key, value] of Object.entries(attributes)) el.setAttribute(key, value);
   return el;
 };
+const canvas = (width, height) => Object.assign(document.createElement('canvas'), { width, height });
+const load = (url) => { const img = new Image(); img.src = url; return img.decode().then(() => img); };
 const box = (kind, [x, y, width, height]) => shape('rect', kind, { x, y, width, height });
 
 export class Phone {
-  /** marks(index) returns what to draw on a screenshot, in its own pixels. */
-  constructor({ marks = () => ({}), moved = () => {}, empty = null } = {}) {
-    Object.assign(this, { marks, moved, empty, index: 0, zoom: 1, asking: null, drawn: null });
+  /** marks(index) returns what to draw on a screenshot, in its own pixels. plain: only for looking. */
+  constructor({ marks = () => ({}), moved = () => {}, empty = null, plain = false } = {}) {
+    Object.assign(this, { marks, moved, empty, plain, index: 0, zoom: 1, asking: null, drawn: null, mask: null });
     this.tools = h('div.tools');
     this.ask = h('div.ask', { hidden: true });
     this.img = h('img', { alt: 'Screenshot of the game', draggable: 'false' });
@@ -42,7 +44,7 @@ export class Phone {
     const parts = recording
       ? [h('span.dot.rec'), h('span.grow', null, `Recording, ${recorded} pictures. Play through it once by hand.`),
         button('Stop recording', stop, 'main')]
-      : [button(this.count ? 'Record again' : 'Record', (e) => attempt(() => api('record'), e.currentTarget),
+      : this.plain ? [] : [button(this.count ? 'Record again' : 'Record', (e) => attempt(() => api('record'), e.currentTarget),
         this.count ? '' : 'main'),
       button('One screenshot', (e) => attempt(() => api('snap'), e.currentTarget))];
     if (!recording && this.count) {
@@ -73,7 +75,8 @@ export class Phone {
   pulse(old) {
     const { shots, recording, recorded } = app.pulse;
     if (old?.shots.id !== shots.id) this.index = 0;
-    if (old?.shots.id !== shots.id || old?.recording !== recording || old?.recorded !== recorded) this.draw();
+    if (old?.shots.id !== shots.id || old?.recording !== recording || old?.recorded !== recorded
+      || old?.shots.count !== shots.count) this.draw();
   }
 
   show(index, redraw = true) {
@@ -126,7 +129,8 @@ export class Phone {
     if (this.drawn) {
       const [x, y, w, tall] = this.drawn;
       parts.push(box('draw', this.drawn));
-      if (!this.asking?.exact) {
+      if (this.mask) parts.push(this.shade());
+      else if (!this.asking?.exact) {
         const r = 5 * width / (this.sheet.clientWidth || width);
         for (const [cx, cy] of [[x, y], [x + w, y], [x, y + tall], [x + w, y + tall]]) parts.push(shape('circle', 'handle', { cx, cy, r }));
       }
@@ -136,7 +140,7 @@ export class Phone {
 
   /**
    * Lets the user point at something: click it, or draw a box. Then they can correct the box.
-   * done(shot, box) is called with it, in screenshot pixels.
+   * done(shot, box, mask) is called with it, in screenshot pixels. mask: null, or its shape as a png.
    * exact: only a drawn box, used at once. stay: keeps asking. hit(shot, x, y): true if it took the click.
    */
   pick(text, done, extra = [], { exact = false, stay = false, hit = null } = {}) {
@@ -145,8 +149,8 @@ export class Phone {
     this.sheet.classList.add('pick');
   }
 
-  /** Lets the user correct a box there is already. */
-  fix(shot, box, done) {
+  /** Lets the user correct a box, or shape, there is already. */
+  fix(shot, box, done, mask = null) {
     const before = this.asking;
     this.show(shot);
     this.asking = { text: '', extra: [], done, back: () => {
@@ -155,6 +159,54 @@ export class Phone {
     this.sheet.classList.add('pick');
     this.setBox([...box]);
     this.focus();
+    if (mask) this.setMask(mask);
+  }
+
+  /** Marks which part of the box is the thing. After this, dragging changes that part. */
+  async setMask(url) {
+    const { drawn, asking } = this;
+    const img = await load(url);
+    if (this.drawn !== drawn || this.asking !== asking || !drawn) return;
+    this.mask = canvas(drawn[2], drawn[3]);
+    this.mask.getContext('2d').drawImage(img, 0, 0);
+    this.erase = true;
+    this.sheet.style.cursor = '';
+    this.drawAsk();
+    this.paint();
+  }
+
+  /** Asks the bot which part of the box is the thing. */
+  async cutOut(el) {
+    const { drawn, index } = this;
+    const answer = await attempt(() => api('outline', { shot: index, box: drawn }), el);
+    if (answer && this.drawn === drawn && this.index === index) await this.setMask(answer.mask);
+  }
+
+  /** Pink over everything that does not count. */
+  shade() {
+    const [x, y, width, height] = this.drawn;
+    const cover = canvas(width, height);
+    const pen = cover.getContext('2d');
+    pen.fillStyle = '#e0379a';
+    pen.fillRect(0, 0, width, height);
+    pen.globalCompositeOperation = 'destination-out';
+    pen.drawImage(this.mask, 0, 0);
+    return shape('image', 'cover', { x, y, width, height, href: cover.toDataURL() });
+  }
+
+  /** Adds a round dab to the shape, or takes it away. */
+  dab([fromX, fromY], [x, y]) {
+    const [left, top, w, tall] = this.drawn;
+    const pen = this.mask.getContext('2d');
+    pen.globalCompositeOperation = this.erase ? 'destination-out' : 'source-over';
+    pen.strokeStyle = '#fff';
+    pen.lineCap = 'round';
+    pen.lineWidth = Math.max(3, Math.min(w, tall) / 8);
+    pen.beginPath();
+    pen.moveTo(fromX - left, fromY - top);
+    pen.lineTo(x - left + 0.01, y - top);
+    pen.stroke();
+    this.paint();
   }
 
   endPick() {
@@ -167,6 +219,7 @@ export class Phone {
   /** The box as it is now. options: [boxes from small to big, which one]. */
   setBox(drawn, options = null) {
     this.drawn = drawn;
+    this.mask = null;
     this.options = options;
     this.drawAsk();
     this.paint();
@@ -181,6 +234,17 @@ export class Phone {
         ...asking.extra, asking.stay ? '' : button('Cancel', () => this.endPick()));
       return;
     }
+    const cancel = button('Cancel', () => {
+      if (asking.back) asking.back();
+      else if (asking.stay) { this.setBox(null); this.setZoom(1); } else this.endPick();
+    });
+    if (this.mask) {
+      const way = (text, erase) => button(text, () => { this.erase = erase; this.drawAsk(); }, '', { 'aria-pressed': String(this.erase === erase) });
+      this.ask.replaceChildren(h('span.grow', null, 'Pink does not count. Drag over it to change that'),
+        way('Take away', true), way('Add back', false), button('Whole box', () => { this.setBox(this.drawn, this.options); }),
+        button('Next', () => asking.done(this.index, this.drawn, this.mask.toDataURL()), 'next'), cancel);
+      return;
+    }
     const step = (by) => {
       const [boxes, at] = this.options || [];
       if (boxes?.[at + by]) this.setBox([...boxes[at + by]], [boxes, at + by]);
@@ -191,13 +255,10 @@ export class Phone {
       }
       this.focus();
     };
-    const next = button('Next', () => asking.done(this.index, this.drawn), 'next');
+    const next = button('Next', () => asking.done(this.index, this.drawn, null), 'next');
     this.ask.replaceChildren(h('span.grow', null, 'Is the box right? Drag its sides, or click again'),
-      button('Smaller', () => step(-1)), button('Bigger', () => step(1)), next,
-      button('Cancel', () => {
-        if (asking.back) asking.back();
-        else if (asking.stay) { this.setBox(null); this.setZoom(1); } else this.endPick();
-      }));
+      button('Smaller', () => step(-1)), button('Bigger', () => step(1)),
+      button('Cut out its shape', (e) => this.cutOut(e.currentTarget), '', { title: 'For things that are not a box. What is behind them then does not matter' }), next, cancel);
     if (!this.from) next.focus({ preventScroll: true });
   }
 
@@ -224,7 +285,7 @@ export class Phone {
 
   /** What a press here takes hold of: sides of the box (left, top, right, bottom), or all of it. */
   grip(event) {
-    if (!this.drawn || this.asking?.exact) return null;
+    if (!this.drawn || this.mask || this.asking?.exact) return null;
     const scale = this.img.naturalWidth / this.sheet.getBoundingClientRect().width;
     const [px, py] = this.at(event);
     const [x, y, w, tall] = this.drawn;
@@ -236,7 +297,7 @@ export class Phone {
   }
 
   keys(event) {
-    if (!this.drawn || !this.el.isConnected || this.asking?.exact || [...document.querySelectorAll('dialog[open]')].some((d) => !d.contains(this.el))
+    if (!this.drawn || this.mask || !this.el.isConnected || this.asking?.exact || [...document.querySelectorAll('dialog[open]')].some((d) => !d.contains(this.el))
       || event.target.matches?.('input, select, textarea')) return;
     const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
     if (!way) return;
@@ -259,6 +320,7 @@ export class Phone {
     event.preventDefault();
     try { this.sheet.setPointerCapture(event.pointerId); } catch { /* the pointer is gone already */ }
     this.from = { at: this.at(event), page: [event.clientX, event.clientY], grip: this.grip(event), box: this.drawn, moved: false };
+    if (this.mask) this.dab(this.from.at, this.from.at);
   }
 
   drag(event) {
@@ -268,6 +330,12 @@ export class Phone {
       const across = left || right;
       this.sheet.style.cursor = !grip ? '' : grip.all ? 'move' : across && (top || bottom)
         ? (left === top ? 'nwse-resize' : 'nesw-resize') : across ? 'ew-resize' : 'ns-resize';
+      return;
+    }
+    if (this.mask) {
+      const now = this.at(event);
+      this.dab(this.from.at, now);
+      this.from.at = now;
       return;
     }
     const { at: [a, b], page, grip, box: old } = this.from;
@@ -290,7 +358,7 @@ export class Phone {
   up() {
     const { from, asking } = this;
     this.from = null;
-    if (!from || !asking) return;
+    if (!from || !asking || this.mask) return;
     if (!from.moved) this.click(...from.at);
     else if (this.drawn[2] < 8 || this.drawn[3] < 8) this.setBox(from.box);
     else if (asking.exact) asking.done(this.index, this.drawn);
@@ -322,10 +390,16 @@ function screenshot(url) {
   return loading.get(url);
 }
 
-/** A piece of a screenshot, enlarged. */
-export function piece(shot, [x, y, w, height], recording = app.pulse.shots.id) {
-  const canvas = h('canvas', { width: w, height, style: 'max-width: 100%; max-height: 150px; min-height: 60px; image-rendering: pixelated' });
+/** A piece of a screenshot, enlarged. mask: only show its shape. */
+export function piece(shot, [x, y, w, height], recording = app.pulse.shots.id, mask = null) {
+  const view = h('canvas', { width: w, height, style: 'max-width: 100%; max-height: 150px; min-height: 60px; image-rendering: pixelated' });
   screenshot(`/shot/${recording}/${shot}`)
-    .then((img) => canvas.getContext('2d').drawImage(img, x, y, w, height, 0, 0, w, height), () => {});
-  return canvas;
+    .then(async (img) => {
+      const pen = view.getContext('2d');
+      const cut = mask && await load(mask);
+      pen.drawImage(img, x, y, w, height, 0, 0, w, height);
+      pen.globalCompositeOperation = 'destination-in';
+      if (cut) pen.drawImage(cut, 0, 0);
+    }).catch(() => {});
+  return view;
 }

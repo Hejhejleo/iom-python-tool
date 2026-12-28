@@ -34,17 +34,24 @@ class Spinning:
 
     def _prepare(self, height, width):
         self.size, self.patches = (height, width), []
-        pictures = [t.scaled(width, height) for t in self.templates]
-        self.shrink = min(1, SMALL / max(max(p.shape[:2]) for p in pictures))
-        for picture in pictures:
+        pictures = [(p, t.mask_like(p)) for t in self.templates for p in [t.scaled(width, height)]]
+        self.shrink = min(1, SMALL / max(max(p.shape[:2]) for p, _ in pictures))
+        for picture, mask in pictures:
             small = cv2.resize(picture, None, fx=self.shrink, fy=self.shrink,
                                interpolation=cv2.INTER_AREA)
+            mask = mask if mask is None else vision.fit(mask, small)
             h, w = small.shape[:2]
             cut = round(min(h, w) * 0.17)  # the corners are background once it turns
             for angle in range(0, 90 if self._four_sided(small) else 360, 10):
                 turn = cv2.getRotationMatrix2D(((w - 1) / 2, (h - 1) / 2), angle, 1)
                 turned = cv2.warpAffine(small, turn, (w, h), borderMode=cv2.BORDER_REPLICATE)
-                self.patches.append(turned[cut:h - cut, cut:w - cut])
+                shape = None
+                if mask is not None:
+                    shape = cv2.warpAffine(mask, turn, (w, h), flags=cv2.INTER_NEAREST)
+                    shape = shape[cut:h - cut, cut:w - cut]
+                    if not shape.any():
+                        continue
+                self.patches.append((turned[cut:h - cut, cut:w - cut], shape))
 
     @staticmethod
     def _four_sided(img):
@@ -65,12 +72,11 @@ class Spinning:
         small = cv2.resize(img[top:bottom, left:right], None, fx=self.shrink, fy=self.shrink,
                            interpolation=cv2.INTER_AREA)
         hits = []
-        for patch in self.patches:
+        for patch, shape in self.patches:
             h, w = patch.shape[:2]
             if small.shape[0] < h or small.shape[1] < w:
                 continue
-            result = np.nan_to_num(cv2.matchTemplate(small, patch, cv2.TM_CCOEFF_NORMED),
-                                   nan=-1, posinf=-1, neginf=-1)
+            result = vision.match(small, patch, shape)
             for _ in range(vision.MAX_HITS):
                 _, score, _, (x, y) = cv2.minMaxLoc(result)
                 if score < threshold:

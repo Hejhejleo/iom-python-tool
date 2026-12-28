@@ -2,6 +2,7 @@
 import re
 
 import cv2
+import numpy as np
 
 from . import config, vision
 
@@ -10,12 +11,20 @@ def valid_name(name):
     return re.fullmatch(r"[\w-]+/[\w-]+", name) is not None
 
 
-def cut(img, box, anywhere=False):
-    """Returns the piece of img in box (x, y, w, h), and what to remember about it."""
+def cut(img, box, anywhere=False, mask=None):
+    """Returns the piece of img in box (x, y, w, h), and what to remember about it.
+
+    mask: as big as the box, 255 where the thing is. The rest becomes see-through.
+    """
     x, y, w, h = box
     height, width = img.shape[:2]
     piece = img[y:y + h, x:x + w]
-    if min(piece.shape[:2]) < 8 or vision.too_plain(piece):
+    if mask is not None:
+        if mask.shape != piece.shape[:2]:
+            raise config.ConfigError("The shape does not fit the box. Cut it out again")
+        piece = np.dstack([piece, mask])
+    if (min(piece.shape[:2]) < 8 or mask is not None and np.count_nonzero(mask) < 64
+            or vision.too_plain(*vision.split(piece))):
         raise config.ConfigError("Too small or too plain to recognise. "
                                  "Pick something with more detail")
     info = {"screen": [width, height]}
@@ -27,9 +36,9 @@ def cut(img, box, anywhere=False):
     return piece, info
 
 
-def save(img, box, name, anywhere=False):
+def save(img, box, name, anywhere=False, mask=None):
     """Save box of img as templates/<name>.png. Replacing one keeps its other settings."""
-    piece, info = cut(img, box, anywhere)
+    piece, info = cut(img, box, anywhere, mask)
     path = vision.TEMPLATES / f"{name}.png"
     path.parent.mkdir(parents=True, exist_ok=True)
     side = path.with_suffix(".json")

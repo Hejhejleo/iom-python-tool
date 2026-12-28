@@ -1,6 +1,6 @@
 // All pictures: what they are for, how well they work, and changing them.
-import { add, api, app, attempt, button, confirm, dialog, h, picture, source, title, toast, uses } from './ui.js';
-import { keep } from './choose.js';
+import { add, api, app, attempt, button, confirm, dialog, h, picture, section, source, title, toast, uses } from './ui.js';
+import { keep, sectionPicker, tidy } from './choose.js';
 import { Phone } from './phone.js';
 
 let look = null; // the last answer to "what is on the screen now": {id, found}
@@ -24,8 +24,8 @@ function capture(text, options) {
   return dialog((close) => {
     const phone = new Phone();
     phone.el.style.cssText = 'height: min(76vh, 900px); border: 0';
-    phone.pick(text, async (shot, box) => {
-      const name = await keep(shot, box, options);
+    phone.pick(text, async (shot, box, mask) => {
+      const name = await keep(shot, box, options, mask);
       if (name) close(name);
     }, [], { stay: true });
     watching.add(phone);
@@ -41,6 +41,7 @@ function details(name) {
   return dialog((close) => {
     const used = uses(name);
     const [group, short] = name.split('/');
+    let part = group;
     const rename = h('input', { type: 'text', value: short, 'aria-label': 'Name' });
     const strict = h('span.soft.small', null, `${Math.round((p.info.threshold ?? 0.9) * 100)}%`);
     const [right, down] = p.info.offset || [0, 0];
@@ -51,7 +52,7 @@ function details(name) {
       } }));
     const field = (label, control, help) => h('div.field', null, h('span', null, label), control, help && h('span.soft.small', null, help));
     return h('div.stack', null,
-      h('div.row', null, h('h2.grow', null, title(name)), button('Close', () => close(), 'quiet')),
+      h('div.row', null, h('h2.grow', null, `${section(name)} › ${title(name)}`), button('Close', () => close(), 'quiet')),
       h('div.frame.big', null, h('img', { src: source(p), alt: '' })),
       p.error && h('p.error', null, p.error),
       h('div', null, h('h3', null, 'What it is for'),
@@ -59,8 +60,9 @@ function details(name) {
           : used.length ? used.map((u) => h('p.row', { style: 'gap: 6px' },
             h('button.pic', { type: 'button', style: 'padding-left: 8px', onclick: () => { close(); app.go('editor', { name: u.macro }); } }, u.macro), u.role))
             : h('p.soft', null, 'Nothing uses it, so it can go.')),
+      !never && field('Which screen', sectionPicker(group, (value) => { part = value; }), 'Then press Rename.'),
       field('Name', h('div.row', null, rename, button('Rename', async (e) => {
-        const wanted = `${group}/${rename.value.trim().replace(/\s+/g, '_')}`;
+        const wanted = `${part}/${tidy(rename.value)}`;
         if (wanted === name) return;
         const done = await attempt(async () => { await api('rename_picture', { name, new: wanted }); await app.refresh(); return true; }, e.currentTarget);
         if (done) { close(); toast('Renamed, everywhere it is used'); }
@@ -102,7 +104,7 @@ export function pictures(page, options) {
         || (only === 'seen' && look?.found.some((f) => f.name === p.name && f.boxes.length))));
     const names = [...new Set(shown.map((p) => p.name.split('/')[0]))].sort((a, b) => (b === 'never') - (a === 'never') || a.localeCompare(b));
     groups.replaceChildren(...(names.length ? names.map((group) => h('section.stack', null,
-      h('div', null, h('h2', null, group === 'never' ? 'Never tap' : group),
+      h('div', null, h('h2', null, section(group)),
         group === 'never' && h('p.soft.small', null, 'The bot does not tap these or right next to them. Good for prices and "buy" buttons.')),
       h('div.grid', null, shown.filter((p) => p.name.startsWith(`${group}/`)).map((p) => h('button.tile', { type: 'button', onclick: () => details(p.name) },
         h('div.frame', null, h('img', { src: source(p), alt: '', loading: 'lazy' })), h('b', null, title(p.name)), about(p))))))

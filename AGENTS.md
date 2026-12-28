@@ -33,16 +33,18 @@ The page has no build step, so reload to see a change. Restart after changing Py
 ## Where things are
 | | |
 |---|---|
-| `bot/connection.py`, `device.py` | finding adb and the device; screenshots, taps, `dry_run` |
+| `bot/connection.py`, `device.py` | finding adb and the device; screenshots, taps |
 | `bot/vision.py` | pictures (`Template`) and finding them (`find`) |
 | `bot/macros.py` | `Macro`: steps, menus (`screen`, `under`), and the checks before a tap |
 | `bot/collect.py` | `Collector`: a macro that keeps tapping ores and falling things |
 | `bot/engine.py` | `Session`: one run, all macros in turn on one thread |
 | `bot/rehearse.py` | tries a macro on a recording. Must agree with what `macros.py` really does |
-| `bot/pointer.py`, `finder.py` | the box around a click; finding icons in a recording |
+| `bot/trial.py` | **Try it**: one real round of a macro, with an event for everything it does. Only listens in on `macros.py` |
+| `bot/pointer.py`, `finder.py` | the box around a click, its `outline`; finding icons in a recording |
 | `bot/studio.py` | `Studio`: everything the window can ask for |
 | `bot/server.py` | the local web server, and its key |
 | `bot/web/` | the page, plain JavaScript modules. `app.js` starts it, `ui.js` has the helpers |
+| `bot/web/choose.js` | saving a picture (screen, name), and choosing one there is |
 | `bot/web/guide.js` | asks a guide's questions and fills in its macro (`fill`) |
 | `guides/` | the guides themselves |
 | `bot/features/` | for behaviour a macro cannot do, in Python. Empty now |
@@ -56,7 +58,8 @@ has the small things that change all the time, and a higher `revision` makes the
 the local one.
 
 ## Safety rules to keep
-- Practice (`dry_run`) stays on in `config.json`.
+- **Start** and **Try it** really tap. There is no practice mode, the owner did not want it. So the checks
+  below are all there is: do not weaken them.
 - No blind taps: a macro taps only a picture it sees, once, in its place, in two screenshots in a row.
   Swipes need a screen too. Only collectors tap from one screenshot, and stay inside their area.
 - Pictures in `templates/never` block taps on and near them. `gem_price` is shipped for this reason.
@@ -65,7 +68,7 @@ the local one.
 - The window listens on 127.0.0.1 only, and needs its key.
 
 ## Changing things
-- **A new kind of step:** `STEP_KEYS` and `_step` in `macros.py`, `rehearse.py`, `sentence` in `ui.js`,
+- **A new kind of step:** `STEP_KEYS` and `_step` in `macros.py`, `rehearse.py`, `trial.py`, `sentence` in `ui.js`,
   the editor, the README table, and a test.
 - **A new guide:** a file in `guides/`, see "Add a guide" in the README. A test checks that its answers
   and questions match. Try it on the pretend game.
@@ -75,8 +78,9 @@ the local one.
 
 ## Good to know
 - Pictures survive only about 5% difference in size. That is why users make their own.
+- A picture is `<screen of the game>/<what it is>`, such as `shop/claim_button`. Never name one after
+  the macro or its role in it. A see-through part of the png is its mask (`Template.mask`).
 - `under` does two things: the parent must be switched on and, if it has a `screen`, be open.
-- In practice a macro ends at its first tap or scroll, since nothing really moves.
 - The game ignores instant taps, so a tap is an 80 ms swipe that stays put.
 - On Windows, `adb` programs of different emulators can stop each other's server.
 - This repo is public: no screenshots of someone's account, device addresses, or personal details.

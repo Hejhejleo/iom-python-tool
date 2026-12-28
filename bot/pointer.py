@@ -71,6 +71,42 @@ def _clear(edges, box, shape):
     return float((edges[y, x] > 25).mean())
 
 
+def outline(img, box):
+    """The shape of the thing in box, as a mask of that size: 255 where it is, 0 for background."""
+    x, y, w, h = box
+    pad = max(6, round(max(w, h) * 0.2))  # what is around the box shows what background looks like
+    left, top = max(0, x - pad), max(0, y - pad)
+    part = img[top:y + h + pad, left:x + w + pad]
+    marks = np.full(part.shape[:2], cv2.GC_BGD, np.uint8)
+    marks[y - top:y - top + h, x - left:x - left + w] = cv2.GC_PR_FGD
+    whole = np.full((h, w), 255, np.uint8)
+    if (marks == cv2.GC_PR_FGD).all():
+        return whole
+    shrink = min(1, 300 / max(part.shape[:2]))  # big things would take long
+    if shrink < 1:
+        part = cv2.resize(part, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
+        marks = cv2.resize(marks, part.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+    cv2.setRNGSeed(1)  # the same click gives the same shape
+    try:
+        cv2.grabCut(part.copy(), marks, None, np.zeros((1, 65)), np.zeros((1, 65)), 5,
+                    cv2.GC_INIT_WITH_MASK)
+    except cv2.error:  # everything has one colour
+        return whole
+    thing = np.isin(marks, (cv2.GC_FGD, cv2.GC_PR_FGD)).astype(np.uint8) * 255
+    if shrink < 1:
+        thing = cv2.resize(thing, (min(img.shape[1], x + w + pad) - left,
+                                   min(img.shape[0], y + h + pad) - top),
+                           interpolation=cv2.INTER_NEAREST)
+    thing = thing[y - top:y - top + h, x - left:x - left + w]
+    lines, _ = cv2.findContours(thing, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not lines:
+        return whole
+    biggest = max(map(cv2.contourArea, lines))
+    shape = np.zeros((h, w), np.uint8)  # without holes and crumbs
+    cv2.drawContours(shape, [c for c in lines if cv2.contourArea(c) >= biggest * 0.1], -1, 255, -1)
+    return shape if np.count_nonzero(shape) > 0.05 * w * h else whole
+
+
 def _likely(box, votes, clear, x, y):
     left, top, w, h = box
     size = (w * h) ** 0.5

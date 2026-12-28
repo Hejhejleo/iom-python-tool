@@ -4,11 +4,11 @@
   "name": "freebies",
   "record": "Do this when there is something to claim. Press Record, open the shop, scroll slowly to the free pack, claim it, close the shop and stop the recording.",
   "ask": [
-    {"key": "open", "ask": "Click the button that opens the shop"},
-    {"key": "shop", "ask": "Click something that only the open shop has", "help": "It must stay in place while you scroll, such as a button at the top."},
-    {"key": "claim", "anywhere": true, "ask": "Click the Claim button"},
-    {"key": "pack", "anywhere": true, "ask": "Click the name of the free pack", "help": "Then the bot knows it has scrolled far enough, also when there is nothing to claim.", "skip": "Skip"},
-    {"key": "close", "ask": "Click the button that closes the shop"},
+    {"key": "open", "save_as": "main/shop_button", "ask": "Click the button that opens the shop"},
+    {"key": "shop", "save_as": "shop/title", "ask": "Click something that only the open shop has", "help": "It must stay in place while you scroll, such as a button at the top."},
+    {"key": "claim", "save_as": "shop/claim_button", "anywhere": true, "ask": "Click the Claim button"},
+    {"key": "pack", "save_as": "shop/free_pack", "anywhere": true, "ask": "Click the name of the free pack", "help": "Then the bot knows it has scrolled far enough, also when there is nothing to claim.", "skip": "Skip"},
+    {"key": "close", "save_as": "shop/close_button", "ask": "Click the button that closes the shop"},
     {"key": "price", "kind": "never", "ask": "Click something that costs gems or money", "help": "Box only the gem or the price, not the whole button. The bot will never tap near it, in any macro.", "skip": "Skip"}
   ],
   "macro": {

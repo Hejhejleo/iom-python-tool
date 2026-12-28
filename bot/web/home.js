@@ -86,6 +86,7 @@ function card(item, child) {
       item.data && strip(item),
       more,
       item.data?.screen && button('+ Add inside', () => make(item.name)),
+      item.data && item.data.steps?.length !== 0 && button('Try it', () => app.go('trial', { name: item.name }), '', { title: 'Runs it once and shows every step' }),
       item.data && button('Edit', () => app.go('editor', { name: item.name })),
       item.data && button('Delete', () => remove(item), 'quiet')),
     details);

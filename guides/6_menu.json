@@ -5,7 +5,7 @@
   "record": "Start where the button of the menu is. Press Record, open the menu, wait a moment and stop the recording.",
   "ask": [
     {"key": "button", "ask": "Click the button that opens the menu", "skip": "I open it myself"},
-    {"key": "inside", "ask": "Click something that only shows inside the menu", "help": "Such as its title. Leave out numbers that change."}
+    {"key": "inside", "name": "title", "ask": "Click something that only shows inside the menu", "help": "Such as its title. Leave out numbers that change."}
   ],
   "macro": {
     "every": 5, "when": "$button", "unless": "$inside", "screen": "$inside",

@@ -1,13 +1,11 @@
 // Letting the bot find icons: the "Add icons" page, and the suggestions in the editor.
 import { add, api, app, attempt, button, dialog, h, title, toast } from './ui.js';
 import { Phone, piece } from './phone.js';
-import { freeName } from './choose.js';
+import { freeName, sectionPicker, tidy, valid as fine } from './choose.js';
 import { freeItem } from './guide.js';
 
 const seconds = (group) => (group === 'event' ? 15 : 6); // things that fall take a while to show up
-const SCREENS = [['main', 'Main screen'], ['shop', 'Shop'], ['event', 'Event']];
 const pause = (ms) => new Promise((done) => { setTimeout(done, ms); });
-export const tidy = (text) => text.trim().replace(/\s+/g, '_');
 
 /** Asks the bot for the icons in the recording it has. */
 async function search() {
@@ -20,33 +18,24 @@ async function search() {
 /** Tiles to choose icons from. chosen() gives what was picked. */
 let clicks = 0; // to remember in which order things were ticked
 
-function tiles(answer, group, { known = false, look = () => {}, changed = () => {}, fix = null } = {}) {
-  const taken = new Set();
-  const make = (icon) => {
-    let base = icon.known ? title(icon.known) : '';
-    if (!base) {
-      const kind = icon.kind === 'falling' ? 'falling' : 'icon';
-      for (let n = 1; !base || taken.has(base); n += 1) base = freeName(group(), `${kind}_${n}`).split('/')[1];
-      taken.add(base);
-    }
-    return { icon, name: base, on: false, never: false };
-  };
+function tiles(answer, { known = false, look = () => {}, changed = () => {}, fix = null } = {}) {
+  const make = (icon) => ({ icon, name: icon.known ? title(icon.known) : '', on: false, never: false });
   const draw = (item) => {
     const { icon } = item;
     const often = icon.kind === 'falling' && !icon.mine ? 'Falls' : icon.count > 1 ? `${icon.count} of these` : 'One of these';
-    const view = h('label.frame', null, piece(icon.shot, icon.box, answer.id));
-    const pick = h('input', { type: 'checkbox', checked: Boolean(item.on), 'aria-label': `Keep ${item.name}`,
+    const view = h('label.frame', null, piece(icon.shot, icon.box, answer.id, icon.mask));
+    const pick = h('input', { type: 'checkbox', checked: Boolean(item.on), 'aria-label': `Keep ${item.name || 'this'}`,
       onchange: (e) => { item.on = e.target.checked && (clicks += 1); el.classList.toggle('on', Boolean(item.on)); changed(); } });
     const el = h('div.tile.pickable', { onpointerenter: () => look(icon) },
       view,
       h('div.row', { style: 'gap: 6px' }, pick, icon.known ? h('b.grow', null, item.name)
-        : h('input.grow', { type: 'text', value: item.name, 'aria-label': 'Name', onfocus: () => look(icon),
+        : h('input.grow', { type: 'text', value: item.name, 'aria-label': 'Name', placeholder: icon.kind === 'falling' ? 'What is it? snowflake' : 'What is it? gold ore', onfocus: () => look(icon),
           onchange: (e) => { item.name = tidy(e.target.value); changed(); } })),
       h('div.row', { style: 'gap: 6px' }, h('span.small.soft.grow', null, icon.known ? `${often}, you have it` : often),
         fix && !icon.known && h('button.link.small', { type: 'button', onclick: () => fix(icon, () => {
-          view.replaceChildren(piece(icon.shot, icon.box, answer.id));
+          view.replaceChildren(piece(icon.shot, icon.box, answer.id, icon.mask));
           if (!item.on) pick.click();
-        }) }, 'Fix the box')),
+        }) }, 'Box or shape')),
       icon.mine && h('label.check.small', null, h('input', { type: 'checkbox',
         onchange: (e) => { icon.kind = e.target.checked ? 'falling' : 'still'; } }), 'It falls'),
       !icon.known && h('label.check.small', null, h('input', { type: 'checkbox',
@@ -84,8 +73,9 @@ function tiles(answer, group, { known = false, look = () => {}, changed = () => 
 /** Saves what was picked. Returns [{icon, name}], names in full. */
 async function keep(answer, group, chosen) {
   const fresh = chosen.filter((i) => !i.icon.known);
+  if (fresh.some((i) => !i.name)) throw new Error('Say what each ticked icon is first, such as gold ore');
   const { names } = fresh.length ? await api('save_icons', { recording: answer.id, icons: fresh.map((i) => ({
-    name: `${i.never ? 'never' : group}/${i.name}`, shot: i.icon.shot, box: i.icon.box,
+    name: freeName(i.never ? 'never' : group, i.name), shot: i.icon.shot, box: i.icon.box, mask: i.icon.mask ?? null,
     anywhere: i.icon.kind === 'falling' || i.icon.count > 1 })) }) : { names: [] };
   await app.refresh();
   return [...fresh.map((i, n) => ({ icon: i.icon, never: i.never, name: names[n] })),
@@ -101,9 +91,10 @@ export async function suggest(group, have, area) {
     && !known?.startsWith('never/') && x + w / 2 > left * size[0] && x + w / 2 < right * size[0]
     && y + tall / 2 > top * size[1] && y + tall / 2 < bottom * size[1]);
   return dialog((close) => {
-    const grid = tiles(answer, () => group, { known: true });
+    let part = group;
+    const grid = tiles(answer, { known: true });
     const use = async (event) => {
-      const kept = await attempt(() => keep(answer, group, grid.chosen()), event.currentTarget);
+      const kept = await attempt(() => keep(answer, part, grid.chosen()), event.currentTarget);
       if (!kept) return;
       const names = (kind) => kept.filter((k) => !k.never && k.icon.kind === kind).map((k) => k.name);
       close({ still: names('still'), falling: names('falling') });
@@ -111,6 +102,7 @@ export async function suggest(group, have, area) {
     return h('div.stack', null, h('h2', null, 'What should it collect?'),
       h('p.soft', null, grid.count ? 'Tick the things to collect. The bot does not know what they are, so leave out enemies and scenery.'
         : 'Nothing new found here. Record a little longer, or cancel and click it yourself.'),
+      grid.count > 0 && h('div.stack.tight', null, h('span', null, 'Which screen are they on?'), sectionPicker(part, (value) => { part = value; })),
       grid.el, h('div.row', { style: 'justify-content: flex-end' }, button('Cancel', () => close()),
         button('Collect these', use, 'main', { disabled: !grid.count })));
   }, true);
@@ -138,26 +130,26 @@ export function icons(page) {
   });
   const side = h('div.side.stack');
   const look = (icon) => { spot = icon; phone.show(icon.shot); };
-  const valid = () => /^[\p{L}\p{N}_-]+$/u.test(group) && group !== 'never';
+  const valid = () => fine(group) && group !== 'never';
   const say = (text) => { busy = text; draw(); };
 
   const forget = () => { answer = grid = spot = null; phone.endPick(); };
 
   /** Shows what was found, and lets the user point at what is missing. */
   function show(found) {
-    grid = tiles(found, () => group, { look, changed: () => { drawEnd(); phone.paint(); },
-      fix: (icon, done) => phone.fix(icon.shot, icon.box, async (shot, box) => {
-        const places = await attempt(() => count(shot, box));
+    grid = tiles(found, { look, changed: () => { drawEnd(); phone.paint(); },
+      fix: (icon, done) => phone.fix(icon.shot, icon.box, async (shot, box, mask) => {
+        const places = await attempt(() => count(shot, box, mask));
         if (!places) return;
-        Object.assign(icon, { shot, box, count: icon.mine ? places : icon.count });
+        Object.assign(icon, { shot, box, mask, count: icon.mine ? places : icon.count });
         phone.asking?.back();
         done();
-      }) });
+      }, icon.mask) });
     answer = found;
-    phone.pick(found.icons.length ? 'Something missing? Click it here' : 'Click a button or icon you want', async (shot, box) => {
-      const places = await attempt(() => count(shot, box));
+    phone.pick(found.icons.length ? 'Something missing? Click it here' : 'Click a button or icon you want', async (shot, box, mask) => {
+      const places = await attempt(() => count(shot, box, mask));
       if (!places) return;
-      const icon = { kind: 'still', shot, box, count: places, known: null, mine: true };
+      const icon = { kind: 'still', shot, box, mask, count: places, known: null, mine: true };
       answer.icons.push(icon);
       spot = null;
       phone.setBox(null);
@@ -167,7 +159,7 @@ export function icons(page) {
   }
 
   /** In how many places it is on that screenshot. Complains if it cannot be recognised. */
-  const count = async (shot, box) => Math.max(1, (await api('inspect', { shot, box, anywhere: true })).places.length);
+  const count = async (shot, box, mask) => Math.max(1, (await api('inspect', { shot, box, mask, anywhere: true })).places.length);
 
   /** No search, the user points at everything. */
   async function byHand() {
@@ -205,7 +197,7 @@ export function icons(page) {
   const drawEnd = () => {
     const chosen = grid?.chosen() ?? [];
     end.replaceChildren(button(chosen.length ? `Keep ${chosen.length}` : 'Keep', save, 'main', { disabled: !chosen.length }),
-      h('span.soft.small.grow', null, chosen.length ? '' : 'Tick the icons you want. Names are optional.'));
+      h('span.soft.small.grow', null, chosen.length ? '' : 'Tick the icons you want, and say what they are.'));
   };
 
   async function save(event) {
@@ -236,17 +228,12 @@ export function icons(page) {
   }
 
   function draw() {
-    const count = (name) => app.state.pictures.filter((p) => p.name.startsWith(`${name}/`)).length;
     const choose = (name) => { group = name; draw(); };
-    const other = !SCREENS.some(([name]) => name === group);
     side.replaceChildren(
       h('div.row', null, button('‹ Back', () => app.go('pictures'), 'quiet'), h('h1.grow', null, 'Add icons')),
       h('p.soft', null, 'Pick one screen of the game. The bot looks at it, finds the icons, and you keep the ones you want. Do only the screens you need.'),
       h('div.card.stack', null, h('h2', null, '1. Which screen?'),
-        h('div.row.wrap', null, SCREENS.map(([name, text]) => h('button.choice.chip', { type: 'button', 'aria-pressed': String(group === name),
-          onclick: () => choose(name) }, text, count(name) > 0 && h('span.soft.small', null, ` ${count(name)} saved`))),
-        h('input', { type: 'text', class: "grow", placeholder: "or another, such as fishing", value: other ? group : '', 'aria-label': 'Another screen',
-          onchange: (e) => choose(tidy(e.target.value)) }))),
+        sectionPicker(group, choose)),
       h('div.card.stack', null, h('h2', null, '2. Open it in the game'),
         h('p.soft.small', null, `Then let the bot watch for ${seconds(group)} seconds. Nothing gets tapped. For things that fall now and then, press Record on the right and take as long as you like.`),
         h('div.row.wrap', null, button(busy || 'Find icons', () => run(true), 'main', { disabled: Boolean(busy) || app.pulse.recording }),

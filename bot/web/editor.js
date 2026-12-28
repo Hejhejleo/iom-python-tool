@@ -1,6 +1,6 @@
 // Making and changing a macro or a collector.
 import { add, api, app, attempt, button, confirm, dialog, h, list, pic, scrollTo, sentence, toast } from './ui.js';
-import { choose } from './choose.js';
+import { choose, lastSection } from './choose.js';
 import { suggest } from './icons.js';
 import { Phone } from './phone.js';
 
@@ -43,7 +43,11 @@ export function editor(page, options) {
   const insideMenu = () => Boolean(app.state.items.find((i) => i.name === data.under)?.data?.screen);
   const unsaved = () => JSON.stringify([name, data]) !== saved;
   const edited = () => { results = null; draw(); phone.paint(); };
-  const group = () => (/^[\p{L}\p{N}_-]+$/u.test(name) && name !== 'never' ? name : 'pictures');
+  /** The part of the game its pictures are kept under, until the user says something else. */
+  const group = () => {
+    const screen = list(data.when)[0] ?? list(app.state.items.find((i) => i.name === data.under)?.data?.screen)[0];
+    return screen && !screen.startsWith('@') ? screen.split('/')[0] : lastSection();
+  };
 
   /** Shows the pictures in target[key], and lets the user add and remove them. */
   function slot(target, key, ask, options) {
@@ -81,11 +85,11 @@ export function editor(page, options) {
   function addStep() {
     const tap = () => choose(phone, 'Click the button to tap', () => ({ group: group(), base: 'button' }),
       (n) => insert({ tap: n }));
-    const wait = () => choose(phone, 'Click what to wait for', () => ({ group: group(), base: 'wait_for' }),
+    const wait = () => choose(phone, 'Click what to wait for', () => ({ group: group(), base: 'label' }),
       (n) => insert({ wait_for: n, timeout: 10 }));
     const scroll = () => choose(phone, '1 of 2: click something that stays in place while you scroll, such as a title',
-      () => ({ group: group(), base: 'place' }), (place) => {
-        choose(phone, '2 of 2: move the slider until you see what to scroll to, then click it', () => ({ group: group(), base: 'goal', anywhere: true }), (goal) => {
+      () => ({ group: group(), base: 'title' }), (place) => {
+        choose(phone, '2 of 2: move the slider until you see what to scroll to, then click it', () => ({ group: group(), base: 'label', anywhere: true }), (goal) => {
           insert(...scrollTo(place, goal));
         });
       });
@@ -107,26 +111,26 @@ export function editor(page, options) {
       parts.push(field('What to tap', slot(step, 'tap', 'Click the button to tap', { base: 'button' }),
         'With more than one, whichever is there gets tapped.'),
       field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'times')),
-      field('Then must appear', slot(step, 'then_see', 'Click what appears after the tap', { base: 'after' }),
+      field('Then must appear', slot(step, 'then_see', 'Click what appears after the tap', { base: 'label' }),
         'If it does not, the macro stops there instead of tapping on.'),
       field('Never confuse with', slot(step, 'not_like', 'Click the look-alike', { base: 'look_alike', many: true })),
       field('Wait after it', h('div.row', null, number(step, 'wait', 1), 'seconds')),
       tick('Go on if it is not there', Boolean(step.optional), (on) => put(step, 'optional', on || null)),
       tick('Any colour will do', step.colour === false, (on) => put(step, 'colour', on ? false : null)));
     } else if (step.wait_for) {
-      parts.push(field('What to wait for', slot(step, 'wait_for', 'Click what to wait for', { base: 'wait_for' })),
+      parts.push(field('What to wait for', slot(step, 'wait_for', 'Click what to wait for', { base: 'label' })),
         field('At most', h('div.row', null, number(step, 'timeout', 5), 'seconds')),
         tick('Go on if it does not show up', Boolean(step.optional), (on) => put(step, 'optional', on || null)));
     } else if (step.swipe) {
-      parts.push(field('Until this shows', slot(step, 'unless', 'Click what to scroll to', { base: 'goal', anywhere: true })),
+      parts.push(field('Until this shows', slot(step, 'unless', 'Click what to scroll to', { base: 'label', anywhere: true })),
         field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'swipes')));
     } else parts.push(field('Pause', h('div.row', null, number(step, 'wait', 1), 'seconds')));
     if (step.tap || step.wait_for || step.swipe) {
-      parts.push(field('Only if this shows', slot(step, 'if', 'Click what must be showing', { base: 'only_if' }),
+      parts.push(field('Only if this shows', slot(step, 'if', 'Click what must be showing', { base: 'label' }),
         step.swipe ? 'Keeps it from scrolling on another screen.' : null));
     }
     if (step.tap || step.wait_for) {
-      parts.push(field('Not if this shows', slot(step, 'unless', 'Click what must not be showing', { base: 'not_if' })));
+      parts.push(field('Not if this shows', slot(step, 'unless', 'Click what must not be showing', { base: 'label' })));
     }
     return h('div.options.stack', null, parts);
   }
@@ -190,7 +194,7 @@ export function editor(page, options) {
           for (const kind of ['still', 'falling']) put(collect, kind, [...new Set([...list(collect[kind]), ...more[kind]])]);
           edited();
         })), 'Shows what the bot found in the recording. Or add them yourself:'),
-        field('Things that stay still', slot(collect, 'still', 'Click one of them', { base: 'still', many: true, anywhere: true }),
+        field('Things that stay still', slot(collect, 'still', 'Click one of them', { base: 'ore', many: true, anywhere: true }),
           'Ores and the like. A gold version needs its own picture.'),
         field('Things that fall', slot(collect, 'falling', 'Click one of them', { base: 'falling', many: true, anywhere: true }),
           'Snowflakes and the like. They may spin.')),
@@ -224,7 +228,7 @@ export function editor(page, options) {
     phone.paint();
   }
 
-  async function save(event) {
+  async function save(event, then = 'home') {
     const done = await attempt(async () => {
       await api('save_macro', { name, data, old });
       return true;
@@ -232,8 +236,8 @@ export function editor(page, options) {
     if (!done) return;
     saved = JSON.stringify([name, data]);
     await app.refresh();
-    toast(old ? 'Saved' : 'Saved. Switch it on when you want to use it');
-    app.go('home');
+    if (then === 'home') toast(old ? 'Saved' : 'Saved. Switch it on when you want to use it');
+    app.go(then, { name });
   }
 
   let more = false; // the rarely needed settings are open
@@ -243,18 +247,19 @@ export function editor(page, options) {
     const others = app.state.items.filter((i) => i.name !== old && (i.data?.screen || i.name === data.under)).map((i) => i.name);
     add(side, [
       h('div.row.bar', null, button('‹ Back', () => app.go('home'), 'quiet'), h('h1.grow', null, name || 'No name'),
-        button('Test', test, '', { title: 'Tries it on the recording. Nothing gets tapped' }), button('Save', save, 'main')),
+        button('Test', test, '', { title: 'Tries it on the recording. Nothing gets tapped' }),
+        button('Save and try it', (e) => save(e, 'trial'), '', { title: 'Then runs it once in the game, step by step' }), button('Save', (e) => save(e), 'main')),
       h('div.card.stack', null,
         field('Name', h('input', { type: 'text', value: name, onchange: (e) => { name = e.target.value.trim().replace(/\s+/g, '_'); draw(); } })),
-        field('Its screen', slot(data, 'when', 'Click something only this screen has, such as its title', { base: 'screen' }),
+        field('Its screen', slot(data, 'when', 'Click something only this screen has, such as its title', { base: 'title' }),
           insideMenu() ? `Not needed. It only runs while ${data.under} is open.` : 'It only works while this is showing.'),
         field('How often', h('div.row', null, 'every', number(data, 'every', 60), 'seconds')),
         (others.length > 0 || data.under) && field('Runs inside', h('select', { value: data.under ?? '', onchange: (e) => { put(data, 'under', e.target.value); edited(); } },
           h('option', { value: '' }, 'Anywhere'), others.map((n) => h('option', { value: n }, n)))),
         (data.unless || !collects) && h('details', { open: more || Boolean(data.unless || data.screen), ontoggle: (e) => { more = e.target.open; } },
           h('summary.small.soft', null, 'More'), h('div.stack', { style: 'margin-top: 12px' },
-            field('Not while this shows', slot(data, 'unless', 'Click what must not be showing', { base: 'not_if' })),
-            !collects && field('Makes a menu', slot(data, 'screen', 'Click something that only shows inside the menu', { base: 'inside' }),
+            field('Not while this shows', slot(data, 'unless', 'Click what must not be showing', { base: 'label' })),
+            !collects && field('Makes a menu', slot(data, 'screen', 'Click something that only shows inside the menu', { base: 'title' }),
               'What shows once this menu is open. Then you can put other macros inside it.')))),
       collects ? collecting() : steps(),
     ]);

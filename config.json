@@ -3,7 +3,6 @@
   "device": "auto",
   "display": "auto",
   "game": "com.checkbox.minershminer",
-  "dry_run": true,
   "safety": {
     "only_when_game_is_open": true,
     "max_taps_per_run": 10,

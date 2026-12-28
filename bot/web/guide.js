@@ -1,7 +1,7 @@
 // Making a macro by answering one question at a time. The questions are in guides/*.json.
 import { add, api, app, attempt, button, confirm, dialog, h, howOften, list, pic, scrollTo, sentence, toast } from './ui.js';
 import { Phone } from './phone.js';
-import { freeName } from './choose.js';
+import { freeName, keep, lastSection, library, usable } from './choose.js';
 import { suggest } from './icons.js';
 
 export const menus = () => app.state.items.filter((i) => i.data?.screen);
@@ -59,7 +59,6 @@ export function guidePage(page, options) {
   const { guide } = options;
   let under = options.under;
   let name = freeItem(guide.name);
-  const group = name;     // its pictures stay together, also if it gets another name at the end
   const answers = {};     // key -> [picture names], or the area
   const mine = new Set(); // pictures made here. They go away again if this is not finished
   let at = 0;
@@ -89,32 +88,51 @@ export function guidePage(page, options) {
     await app.refresh();
   }
 
-  async function picked(q, shot, box) {
+  /** Takes a picture as the answer. made: it is new, so it goes away again if this is not finished. */
+  async function answered(q, picture, made) {
+    const many = q.kind === 'never' || q.kind === 'many';
+    if (made) mine.add(picture);
+    const old = many ? [] : (answers[q.key] ?? []).filter((n) => n !== picture);
+    answers[q.key] = many ? [...new Set([...(answers[q.key] ?? []), picture])] : [picture];
+    await forget(old);
+    if (!many) go(1); else { phone.setZoom(1); show(); }
+  }
+
+  /** The screen where this guide's other pictures are, as a first guess. */
+  const part = () => Object.entries(answers).filter(([key]) => key !== 'area').flatMap(([, names]) => names)
+    .filter((n) => !n.startsWith('never/')).at(-1)?.split('/')[0] ?? lastSection();
+
+  async function picked(q, shot, box, mask) {
     const never = q.kind === 'never';
     const many = never || q.kind === 'many';
     const anywhere = many || Boolean(q.anywhere);
     if (busy) return;
+    if (!q.save_as && !never) { // only the user knows what this is
+      const had = new Set(app.state.pictures.map((p) => p.name));
+      const base = q.kind === 'many' ? (q.key === 'falling' ? 'falling' : 'ore') : q.name || 'button';
+      const picture = await keep(shot, box, { group: part(), base, many, anywhere }, mask);
+      if (picture) await answered(q, picture, !had.has(picture));
+      return;
+    }
     busy = 'Saving the picture...';
     show();
-    const good = await attempt(async () => {
-      const { places } = await api('inspect', { shot, box, anywhere, quick: true });
+    const answer = await attempt(async () => {
+      const { places, same } = await api('inspect', { shot, box, anywhere, quick: true, mask });
       if (places.length > 1 && !many) {
         throw new Error(`${places.length} places on this screen look like that. Make the box bigger, or click something more special`);
       }
-      const picture = freeName(never ? 'never' : group, q.key);
-      await api('save_picture', { name: picture, shot, box, anywhere });
-      mine.add(picture);
-      const old = q.kind === 'many' || never ? [] : answers[q.key] ?? [];
-      answers[q.key] = [...(old.length ? [] : answers[q.key] ?? []), picture];
-      await forget(old);
-      return true;
+      if (same && !never) return { picture: same, made: mine.has(same) };
+      const picture = freeName(...(never ? ['never', q.key] : q.save_as.split('/')));
+      await api('save_picture', { name: picture, shot, box, anywhere, mask });
+      await app.refresh();
+      return { picture, made: true };
     });
     busy = '';
-    if (good && q.kind !== 'many' && !never) go(1); else { phone.setZoom(1); show(); }
+    if (answer) await answered(q, answer.picture, answer.made); else { phone.setZoom(1); show(); }
   }
 
   function ask(q) {
-    phone.pick('Click it here', (shot, box) => picked(q, shot, box), [], { stay: true });
+    phone.pick('Click it here', (shot, box, mask) => picked(q, shot, box, mask), [], { stay: true });
   }
 
   const nav = (...more) => h('div.row.wrap', null, at > 0 && button('‹ Back', () => go(-1), 'quiet'), ...more);
@@ -139,7 +157,7 @@ export function guidePage(page, options) {
       const had = new Set(app.state.pictures.map((p) => p.name));
       busy = 'Looking for them...';
       show();
-      const more = await attempt(() => suggest(group, [...list(answers.still), ...list(answers.falling)], answers.area));
+      const more = await attempt(() => suggest(part(), [...list(answers.still), ...list(answers.falling)], answers.area));
       busy = '';
       if (!more) { show(); return; }
       for (const kind of ['still', 'falling']) {
@@ -154,6 +172,10 @@ export function guidePage(page, options) {
         button('×', async () => { answers[q.key] = given.filter((x) => x !== n); await forget([n]); show(); }, 'quiet icon', { 'aria-label': `Remove ${n}` })))),
       many && given?.length > 0 && h('p.small.soft', null, 'Click the next one, or go on.'),
       nav(q.find && button('Find them for me', find),
+        q.kind !== 'area' && q.kind !== 'never' && usable().length > 0 && button('Use one I have', async () => {
+          const picture = await library({ ask: q.ask, first: q.save_as?.split('/')[0] ?? part() });
+          if (picture) await answered(q, picture, mine.has(picture));
+        }),
         given?.length ? button('Next', () => go(1), 'main') : q.skip && button(q.skip, () => go(1)))];
   }
 
@@ -176,7 +198,7 @@ export function guidePage(page, options) {
     if (now().kind === 'finish') show();
   }
 
-  async function save(event, more) {
+  async function save(event, next) {
     const done = await attempt(async () => {
       const clean = name.trim().replace(/\s+/g, '_');
       await api('save_macro', { name: clean, data: data() });
@@ -186,7 +208,7 @@ export function guidePage(page, options) {
       return clean;
     }, event.currentTarget);
     if (!done) return;
-    if (more) app.go('editor', { name: done });
+    if (next) app.go(next, { name: done });
     else { app.go('home'); toast(turnOn ? 'Saved and switched on. Press Start to run it' : 'Saved'); }
   }
 
@@ -213,7 +235,8 @@ export function guidePage(page, options) {
       h('div.field', null, h('span', null, 'Name'), h('input', { type: 'text', value: name, onchange: (e) => { name = e.target.value; } })),
       h('p.small.soft', null, `It looks ${howOften(macro.every)}. You can change that later.`),
       h('label.check', null, h('input', { type: 'checkbox', checked: turnOn, onchange: (e) => { turnOn = e.target.checked; } }), 'Switch it on'),
-      nav(button('Change more', (e) => save(e, true), '', { disabled: nothing }), button('Save', (e) => save(e), 'main', { disabled: nothing }))];
+      nav(button('Change more', (e) => save(e, 'editor'), '', { disabled: nothing }),
+        button('Save and try it', (e) => save(e, 'trial'), '', { disabled: nothing, title: 'Runs it once in the game, and shows every step' }), button('Save', (e) => save(e), 'main', { disabled: nothing }))];
   }
 
   function show() {

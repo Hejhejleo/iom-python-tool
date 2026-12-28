@@ -23,7 +23,6 @@ class Device:
     def __init__(self, data, log=print):
         self.data, self.log = data, log
         self.game = data["game"]
-        self.dry_run = True
         self.fast = True
         self.stop_event = threading.Event()
         self.adb = self.serial = None
@@ -130,7 +129,6 @@ class Device:
 
     def _input(self, text, *numbers):
         self.check_stop()
-        self.log(f"would {text}" if self.dry_run else text)
-        if not self.dry_run:
-            display = ["-d", self.tap_display] if self.tap_display else []
-            self._run("shell", "input", *display, "swipe", *map(str, numbers))
+        self.log(text)
+        display = ["-d", self.tap_display] if self.tap_display else []
+        self._run("shell", "input", *display, "swipe", *map(str, numbers))

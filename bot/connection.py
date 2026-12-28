@@ -88,6 +88,21 @@ def drop_doubles(serials):
     return [s for s in serials if s not in doubles]
 
 
+def one_each(adb, serials):
+    """Every device once. One emulator can listen on several ports."""
+    serials = drop_doubles(serials)
+    if len(serials) < 2:
+        return serials
+    kept, seen = [], set()
+    for serial in serials:
+        # This number is new each time a device starts, and the same on all its ports.
+        boot = ask(adb, serial, "cat", "/proc/sys/kernel/random/boot_id")
+        if not boot or boot not in seen:
+            kept.append(serial)
+        seen.add(boot)
+    return kept
+
+
 def find_device(adb, game, setting="auto"):
     if setting != "auto":
         if ":" in setting:
@@ -101,7 +116,7 @@ def find_device(adb, game, setting="auto"):
     devices = listed(adb)
     if "device" not in devices.values():
         devices = connect_emulators(adb, devices)
-    ready = drop_doubles([s for s, state in devices.items() if state == "device"])
+    ready = one_each(adb, [s for s, state in devices.items() if state == "device"])
     if not ready:
         if "unauthorized" in devices.values():
             raise ConfigError("Accept the USB debugging prompt on the phone, then try again")
@@ -144,15 +159,8 @@ def describe(adb, serial):
 def look_everywhere(adb, game):
     """All devices adb can reach: the ones that work, and the state of the ones that do not."""
     devices = connect_emulators(adb, listed(adb))
-    ready, seen = [], set()
-    for serial in drop_doubles([s for s, state in devices.items() if state == "device"]):
-        # One emulator can listen on two ports. This number is new each time a device starts.
-        boot = ask(adb, serial, "cat", "/proc/sys/kernel/random/boot_id")
-        if boot and boot in seen:
-            continue
-        seen.add(boot)
-        ready.append({"serial": serial, "name": describe(adb, serial),
-                      "game": has_game(adb, serial, game)})
+    ready = [{"serial": serial, "name": describe(adb, serial), "game": has_game(adb, serial, game)}
+             for serial in one_each(adb, [s for s, state in devices.items() if state == "device"])]
     return ready, {s: state for s, state in devices.items() if state != "device"}
 
 

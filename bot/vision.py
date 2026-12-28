@@ -1,6 +1,7 @@
 """Image matching, with the checks that keep look-alikes from being tapped.
 
-An image is templates/<group>/<name>.png. Next to it may sit <name>.json:
+An image is templates/<group>/<name>.png. See-through parts of it do not count, so a picture can
+have any shape. Next to it may sit <name>.json:
   screen     [width, height] of the screen it was captured on, used for scaling
   area       [left, top, right, bottom] as 0..1, the only place it may be found
   threshold  how alike the shape must be, 0..1 (default 0.9)
@@ -39,13 +40,17 @@ class Template:
         """Reads the files, or takes img and info for a picture that is not saved yet."""
         self.name = f"{path.parent.name}/{path.stem}"
         if img is not None:
-            self.img, self.info = img, info
+            (self.img, self.mask), self.info = split(img), info
             return
         # imdecode, because imread cannot open paths with special letters on Windows
-        self.img = cv2.imdecode(np.fromfile(str(path), np.uint8), cv2.IMREAD_COLOR)
-        if self.img is None:
+        data = np.fromfile(str(path), np.uint8)
+        img = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+        if img is None:
             raise ConfigError(f"{self.name}.png is not a readable image")
-        if too_plain(self.img):
+        if img.ndim != 3 or img.shape[2] != 4 or img.dtype != np.uint8:
+            img = cv2.imdecode(data, cv2.IMREAD_COLOR)
+        self.img, self.mask = split(img)
+        if too_plain(self.img, self.mask):
             raise ConfigError(f"{self.name}.png is one flat colour, so it would match anywhere")
         info = path.with_suffix(".json")
         self.info = read_json(info) if info.exists() else {}
@@ -64,6 +69,37 @@ class Template:
         return cv2.resize(self.img, None, fx=scale, fy=scale, interpolation=how)
 
 
+    def mask_like(self, small):
+        """The mask in the size of small, or None if the whole box counts."""
+        return self.mask if self.mask is None else fit(self.mask, small)
+
+
+def split(img):
+    """The colours of an image, and a mask with 255 where it is not see-through (None: all of it)."""
+    if img.shape[2] < 4:
+        return img, None
+    mask = np.where(img[:, :, 3] > 127, 255, 0).astype(np.uint8)
+    return img[:, :, :3].copy(), None if mask.all() else mask
+
+
+def fit(mask, img):
+    return cv2.resize(mask, img.shape[1::-1], interpolation=cv2.INTER_NEAREST)
+
+
+def match(img, small, mask=None):
+    """How alike every place in img is, -1 to 1. Only looks at the mask, if there is one."""
+    result = cv2.matchTemplate(img, small, cv2.TM_CCOEFF_NORMED, mask=mask)
+    result = np.nan_to_num(result, nan=-1, posinf=-1, neginf=-1)
+    result[result > 1.01] = -1  # flat places give nonsense when there is a mask
+    return result
+
+
+def colour_off(piece, small, mask=None):
+    """How far the colours are off, 0 to 255."""
+    off = np.abs(piece.astype(int) - small)
+    return (off if mask is None else off[mask > 0]).mean()
+
+
 def game_scale(img):
     """About how big the game draws things here. 1 is a phone screen of 1440x3120.
 
@@ -73,8 +109,9 @@ def game_scale(img):
     return height / 3120 if width > height else width / 1440
 
 
-def too_plain(img):
-    return float(img.reshape(-1, 3).std(axis=0).max()) < 5
+def too_plain(img, mask=None):
+    pixels = img.reshape(-1, 3) if mask is None else img[mask > 0]
+    return len(pixels) == 0 or float(pixels.std(axis=0).max()) < 5
 
 
 def load(pattern):
@@ -99,13 +136,15 @@ def find(img, template, threshold=None, colour=None, quick=False):
         part = cv2.resize(part, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
         small = cv2.resize(small, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
         h, w = small.shape[:2]
+    mask = template.mask_like(small)
+    if mask is not None and not mask.any():
+        return []
     if threshold is None:
         threshold = template.info.get("threshold", 0.9)
     if colour is None:
         colour = template.info.get("colour", 30)
 
-    result = np.nan_to_num(cv2.matchTemplate(part, small, cv2.TM_CCOEFF_NORMED),
-                           nan=-1, posinf=-1, neginf=-1)
+    result = match(part, small, mask)
     hits = []
     for _ in range(MAX_HITS):
         _, score, _, (x, y) = cv2.minMaxLoc(result)
@@ -113,7 +152,7 @@ def find(img, template, threshold=None, colour=None, quick=False):
             break
         # Shape matching ignores brightness, so compare the colours as well.
         # This rejects greyed out buttons and same icon, other colour.
-        off = np.abs(part[y:y + h, x:x + w].astype(int) - small).mean()
+        off = colour_off(part[y:y + h, x:x + w], small, mask)
         if colour is False or off <= colour:
             hits.append(Hit(template.name, x0 + int((x + w // 2) / shrink),
                             y0 + int((y + h // 2) / shrink),

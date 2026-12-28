@@ -15,7 +15,6 @@ class Session:
         self.data = config.load()
         self.log = log
         self.device = Device(self.data, log)
-        self.device.dry_run = self.data.get("dry_run", True)
         self.broken = {}  # name of a macro that cannot be used -> why
         self.features = (load_features(self.device, self.data, log)
                          + load_macros(self.device, self.data, log, self.broken))
@@ -45,8 +44,7 @@ class Session:
             self.device.connect()
             for feature in self.features:
                 feature.start()
-            self.log("running, practice only, no tapping" if self.device.dry_run
-                     else "running, tapping for real")
+            self.log("running")
             self._loop()
         except Stopped:
             self.log("stopped")

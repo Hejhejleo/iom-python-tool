@@ -1,15 +1,16 @@
 // Start of the page: the top bar, the news from the bot, and going from page to page.
-import { api, app, attempt, button, confirm, h } from './ui.js';
+import { api, app, attempt, button, h } from './ui.js';
 import { home, drawLog } from './home.js';
 import { pictures } from './pictures.js';
 import { editor } from './editor.js';
 import { icons } from './icons.js';
 import { guidePage } from './guide.js';
 import { connect } from './connect.js';
+import { trialPage } from './trial.js';
 
 const top = document.getElementById('top');
 const page = document.getElementById('page');
-const PAGES = { home, pictures, editor, icons, guide: guidePage };
+const PAGES = { home, pictures, editor, icons, guide: guidePage, trial: trialPage };
 let current = { name: 'home' };
 let view = null; // what the page gave back: {changed, pulse, leave}
 
@@ -28,23 +29,10 @@ async function refresh() {
   view?.changed?.();
 }
 
-async function setLive(live) {
-  if (live) {
-    const on = app.state.items.filter((i) => i.enabled).map((i) => i.name);
-    const sure = await confirm('Turn on real taps?', on.length
-      ? `While the bot runs, these will really press things in the game: ${on.join(', ')}.`
-      : 'Nothing is switched on yet, but whatever you switch on will really press things in the game.',
-    'Turn on real taps');
-    if (!sure) return;
-  }
-  await attempt(() => api('set_dry_run', { on: !live }));
-  await refresh();
-}
-
 function drawTop() {
   if (!app.state) return;
   const { running, device } = app.pulse;
-  const practice = app.state.dry_run;
+  const trying = ['running', 'asking'].includes(app.pulse.trial?.state);
   const link = (name, text) => h('button', {
     type: 'button', onclick: () => go(name), 'aria-current': current.name === name ? 'page' : null }, text);
   const start = async (event) => {
@@ -55,16 +43,11 @@ function drawTop() {
     h('div.row', null, h('img', { src: 'icon.svg', alt: '' }), h('b', null, 'Obelisk Bot')),
     h('nav', null, link('home', 'Bot'), link('pictures', 'Pictures')),
     h('span.grow'),
-    button(device ? device.name : 'Connect', connect, device ? 'quiet' : '', { disabled: running,
+    button(device ? device.name : 'Connect', connect, device ? 'quiet' : '', { disabled: running || trying,
       title: device ? `Connected to ${device.serial}. Press to look again` : 'Find your phone or emulator' }),
-    h('span.status', null, h(`span.dot${running ? '.on' : ''}`),
-      running ? (practice ? 'Running, practice only' : 'Running, tapping for real') : 'Stopped'),
-    h('div.segments', { role: 'group', 'aria-label': 'Tapping' },
-      h('button', { type: 'button', 'aria-pressed': String(practice), title: 'Only says what it would tap',
-        onclick: () => practice || setLive(false) }, 'Practice'),
-      h('button.live', { type: 'button', 'aria-pressed': String(!practice),
-        onclick: () => practice && setLive(true) }, 'Real taps')),
-    running ? button('Stop', () => attempt(() => api('stop')), 'stop') : button('Start', start, 'main'));
+    h('span.status', null, h(`span.dot${running || trying ? '.on' : ''}`),
+      running ? 'Running' : trying ? `Trying ${app.pulse.trial.name}` : 'Stopped'),
+    running ? button('Stop', () => attempt(() => api('stop')), 'stop') : button('Start', start, 'main', { disabled: trying }));
   if (app.pulse.stale) {
     top.append(h('div.banner', { style: 'flex-basis: 100%' },
       h('span.grow', null, 'You changed something. The running bot still uses the old version.'),

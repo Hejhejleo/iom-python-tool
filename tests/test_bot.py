@@ -1,4 +1,5 @@
 """Run with: python -m unittest discover tests"""
+import base64
 import gzip
 import json
 import tempfile
@@ -13,8 +14,8 @@ from unittest import mock
 import cv2
 import numpy as np
 
-from bot import (capture, config, connection, device, engine, finder, macros, pointer, server,
-                 studio, vision)
+from bot import (capture, collect, config, connection, device, engine, finder, macros, pointer, server,
+                 studio, trial, vision)
 from tests import pretend
 
 GREEN, RED, BLUE = (60, 180, 20), (40, 30, 170), (200, 90, 30)
@@ -41,7 +42,6 @@ class FakeDevice(device.Device):
     def __init__(self, *screens):
         self.lines, self.sent, self.screens = [], [], list(screens)
         super().__init__({"adb": "x", "device": "x", "game": "g"}, self.lines.append)
-        self.dry_run = False
 
     def screen(self):
         self.check_stop()
@@ -163,13 +163,6 @@ class MacroTest(FolderTest):
         self.macro(dev, {"tap": "shop/claim", "repeat": 99}, max_taps=4).tick()
         self.assertEqual(len(dev.sent), 4)
 
-    def test_dry_run(self):
-        dev = FakeDevice(self.shop)
-        dev.dry_run = True
-        self.macro(dev, {"tap": "shop/claim", "repeat": 5}).tick()
-        self.assertEqual(dev.sent, [])
-        self.assertIn("would tap 124,624", dev.lines)
-
     def test_stop_ends_a_repeat(self):
         dev = FakeDevice(self.shop)
         macro = self.macro(dev, {"tap": "shop/claim", "repeat": 9})
@@ -220,6 +213,196 @@ class MacroTest(FolderTest):
         self.assertEqual(len(vision.find(self.shop, vision.load("shop/new")[0])), 1)
         with self.assertRaises(config.ConfigError):
             capture.save(self.shop, (300, 300, 50, 50), "shop/plain")
+
+
+class TrialTest(FolderTest):
+    """Try it: one round, with a word about everything."""
+
+    class Phone(trial.Filmed, FakeDevice):
+        front_now = True
+
+        def game_in_front(self):
+            return self.front_now
+
+    def setUp(self):
+        super().setUp()
+        self.after = screen((self.title, 200, 20))
+
+    def run_on(self, dev, *steps, ask=None, **extra):
+        path = macros.FOLDER / "test.json"
+        data = {"when": "shop/title", **({"steps": list(steps)} if steps else {}), **extra}
+        path.write_text(json.dumps(data))
+        kind = trial.FollowedCollector if "collect" in data else trial.FollowedMacro
+        macro, self.events = kind(path, dev, {}, dev.log, {}), []
+        macro.follow(lambda ok, text, img, **marks: self.events.append(
+            {"step": macro.at, "ok": ok, "text": text, **marks}), ask)
+        return macro.run()
+
+    def texts(self):
+        return [e["text"] for e in self.events]
+
+    def test_tells_every_step(self):
+        dev = self.Phone(self.shop, self.after)
+        end = self.run_on(dev, {"tap": "shop/claim", "then_gone": "shop/claim"},
+                          {"swipe": [0.5, 0.8, 0.5, 0.4]}, {"wait": 0.1})
+        self.assertEqual(end, "done")
+        self.assertEqual(self.texts(), [
+            "It is on the right screen, so it starts", "Tapped Shop › claim, 100% alike",
+            "Shop › claim went away", "Scrolled down", "Paused 0.1 s",
+            "This is how the game looked after it"])
+        self.assertEqual([e["step"] for e in self.events], [None, 0, 0, 1, 2, 2])
+        self.assertEqual((self.events[1]["point"], self.events[1]["good"]),
+                         ([124, 624], [[100, 600, 48, 48]]))
+        self.assertEqual(self.events[3]["arrow"], [249, 719, 249, 359])
+
+    def test_does_the_same_as_the_real_thing(self):
+        steps = [{"tap": "shop/claim", "repeat": 2, "wait": 0.01}, {"tap": "shop/claim"}]
+        one, two = self.Phone(self.shop, self.shop, self.after), FakeDevice(
+            self.shop, self.shop, self.after)
+        self.assertEqual(self.run_on(one, *steps), "ended")
+        macros.Macro(macros.FOLDER / "test.json", two, {}, two.log, {}).tick()
+        self.assertEqual(one.sent, two.sent)
+        self.assertEqual(len(one.sent), 2)
+
+    def test_says_why_not(self):
+        self.assertEqual(self.run_on(self.Phone(screen()), {"tap": "shop/claim"}), "failed")
+        self.assertIn("Shop › title is not showing, nothing on the screen", self.texts()[0])
+        self.assertEqual(self.run_on(self.Phone(self.after), {"tap": "shop/claim"}), "ended")
+        self.assertRegex(self.texts()[-1], "is not there, .*So it ends here")
+        dark = (self.button * 0.4).astype(np.uint8)
+        grey = screen((self.title, 200, 20), (dark, 100, 600))
+        self.run_on(self.Phone(grey), {"tap": "shop/claim"})
+        self.assertIn("other colours", self.texts()[-1])
+        self.assertEqual(self.events[-1]["bad"], [[100, 600, 48, 48]])
+        two = screen((self.title, 200, 20), (self.button, 100, 600), (self.button, 300, 600))
+        self.run_on(self.Phone(two), {"tap": "shop/claim"})
+        self.assertIn("2 look-alikes", self.texts()[-1])
+        self.assertEqual(len(self.events[-1]["bad"]), 2)
+        end = self.run_on(self.Phone(self.shop), {"tap": "shop/claim", "then_gone": "shop/claim",
+                                                  "timeout": 0.05})
+        self.assertEqual((end, self.events[-1]["ok"]), ("failed", False))
+        self.assertIn("is still there", self.texts()[-1])
+
+    def test_skips_and_waits(self):
+        end = self.run_on(self.Phone(self.shop), {"tap": "shop/claim", "unless": "shop/title"},
+                          {"wait_for": "shop/claim"})
+        self.assertEqual(end, "done")
+        self.assertIn("Not needed, Shop › title is showing already", self.texts())
+        self.assertRegex(self.texts()[-1], "claim showed up after 0")
+
+    def test_asks_first(self):
+        asked = []
+        dev = self.Phone(self.shop, self.after)
+        self.run_on(dev, {"tap": "shop/claim"}, ask=lambda text, img, **marks: asked.append(
+            (text, marks["point"], len(dev.sent))))
+        self.assertEqual(asked, [("Tap Shop › claim?", [124, 624], 0)])
+        self.assertEqual(len(dev.sent), 1)
+        # It checks again after the wait.
+        dev = self.Phone(self.shop)
+        end = self.run_on(dev, {"tap": "shop/claim"},
+                          ask=lambda *_, **__: dev.screens.__setitem__(0, self.after))
+        self.assertEqual((end, dev.sent), ("failed", []))
+        self.assertIn("went away while it waited", self.texts()[-1])
+
+    def test_never_taps_when_the_game_is_gone(self):
+        dev = self.Phone(self.shop)
+        dev.front_now = False
+        self.assertEqual(self.run_on(dev, {"tap": "shop/claim"}), "failed")
+        self.assertEqual(dev.sent, [])
+
+    def test_collector(self):
+        with mock.patch.object(trial, "COLLECT_FOR", 0.3):
+            end = self.run_on(self.Phone(self.shop), collect={"area": [0, 0.5, 1, 1],
+                                                              "still": "shop/claim"})
+        self.assertEqual(end, "done")
+        self.assertEqual(self.texts()[1], "Tapped Shop › claim")
+        x, y = self.events[1]["point"]
+        self.assertLess(abs(x - 124) + abs(y - 624), 6)  # collectors look less exactly
+
+
+class ShapeTest(FolderTest):
+    """Pictures that are not a box."""
+
+    def setUp(self):
+        super().setUp()
+        self.round = np.zeros((48, 48), np.uint8)
+        cv2.circle(self.round, (24, 24), 21, 255, -1)
+        self.app = studio.Studio()
+
+    def scene(self, seed, *spots, thing=None):
+        """The round thing, on scenery that is different for every seed."""
+        thing = self.button if thing is None else thing
+        noise = np.random.default_rng(seed).integers(0, 255, (90, 50, 3), np.uint8)
+        img = cv2.resize(noise, (500, 900), interpolation=cv2.INTER_NEAREST)
+        for x, y in spots:
+            img[y:y + 48, x:x + 48][self.round > 0] = thing[self.round > 0]
+        return img
+
+    def address(self, mask):
+        png = cv2.imencode(".png", np.dstack([np.full((*mask.shape, 3), 255, np.uint8), mask]))[1]
+        return "data:image/png;base64," + base64.b64encode(png).decode()
+
+    def test_what_is_behind_it_does_not_matter(self):
+        self.app.shots = [self.scene(1, (100, 600))]
+        box = [100, 600, 48, 48]
+        self.app.save_picture("shop/boxed", 0, box, anywhere=True)
+        self.app.save_picture("shop/ball", 0, box, anywhere=True, mask=self.address(self.round))
+        ball, = vision.load("shop/ball")
+        self.assertTrue((ball.mask == self.round).all())
+        there = self.scene(2, (300, 200), (50, 700))
+        self.assertEqual(sorted((h.x, h.y) for h in vision.find(there, ball)), [(74, 724), (324, 224)])
+        self.assertEqual(vision.find(there, vision.load("shop/boxed")[0]), [])
+        # Another colour, or nothing there, is still not it.
+        self.assertEqual(vision.find(self.scene(3, (300, 200), thing=icon(RED, 1)), ball), [])
+        self.assertEqual(vision.find(self.scene(4), ball), [])
+        self.assertEqual(vision.find(screen(), ball), [])
+
+    def test_other_screen_size(self):
+        self.app.shots = [self.scene(1, (100, 600))]
+        self.app.save_picture("shop/ball", 0, [100, 600, 48, 48], True, mask=self.address(self.round))
+        big = cv2.resize(self.scene(2, (300, 200)), None, fx=1.5, fy=1.5)
+        hit, = vision.find(big, vision.load("shop/ball")[0])
+        self.assertLess(abs(hit.x - 486) + abs(hit.y - 336), 5)
+
+    def test_finds_the_shape(self):
+        img = screen()
+        cv2.circle(img, (200, 300), 21, (15, 15, 15), -1)
+        cv2.circle(img, (200, 300), 17, GREEN, -1)
+        self.app.shots = [img]
+        shape = studio.read_mask(self.app.outline(0, [176, 276, 48, 48])["mask"])
+        self.assertEqual((shape[24, 24], shape[1, 1], shape[46, 46]), (255, 0, 0))
+        self.assertLess(abs(np.count_nonzero(shape) - np.pi * 21 ** 2), 150)
+        for box in ([0, 0, 500, 900], [10, 10, 60, 60]):  # all of it, and one flat colour
+            self.assertIn("mask", self.app.outline(0, box))
+        with self.assertRaises(config.ConfigError):
+            self.app.outline(0, [480, 0, 60, 60])
+
+    def test_bad_shapes(self):
+        self.app.shots = [self.scene(1, (100, 600))]
+        for mask in ("nonsense", "data:image/png;base64,AAAA", self.address(self.round[:20]),
+                     self.address(np.zeros((48, 48), np.uint8))):
+            with self.assertRaises(config.ConfigError):
+                self.app.save_picture("shop/bad", 0, [100, 600, 48, 48], mask=mask)
+        self.assertFalse((vision.TEMPLATES / "shop/bad.png").exists())
+
+    def test_falling(self):
+        self.app.shots = [self.scene(1, (100, 600))]
+        self.app.save_picture("event/ball", 0, [100, 600, 48, 48], True, mask=self.address(self.round))
+        finder = collect.Spinning(vision.load("event/ball"))
+        turned = np.rot90(self.button).copy()
+        for thing in (self.button, turned):
+            found = finder.find(self.scene(5, (300, 200), thing=thing), (0, 0, 500, 900), 0.7)
+            self.assertEqual(len(found), 1)
+            self.assertLess(abs(found[0][0] - 324) + abs(found[0][1] - 224), 8)
+
+    def test_says_when_there_is_one_already(self):
+        self.app.shots = [self.shop]
+        at = [100, 600, 48, 48]
+        self.assertEqual(self.app.inspect(0, at)["same"], "shop/claim")
+        self.assertIsNone(self.app.inspect(0, [200, 20, 40, 90])["same"])
+        self.image("shop/claim", self.button, area=[0, 0.5, 1, 1])  # not for use everywhere
+        self.assertEqual(self.app.inspect(0, at)["same"], "shop/claim")
+        self.assertIsNone(self.app.inspect(0, at, anywhere=True)["same"])
 
 
 class CollectorTest(FolderTest):
@@ -659,13 +842,6 @@ class ScrollTest(FolderTest):
         _, log = self.run_on(dev, "shop/row")
         self.assertIn("went out of view", log)
 
-    def test_practice_says_why_it_ends(self):
-        dev = self.List(2400, (self.button, 100, 2000), title=self.title)
-        dev.dry_run = True
-        sent, log = self.run_on(dev)
-        self.assertEqual(sent, [])
-        self.assertIn("practice ends at the first scroll", log)
-
 
 class WholeBotTest(unittest.TestCase):
     """Everything together, on the pretend game."""
@@ -699,7 +875,6 @@ class WholeBotTest(unittest.TestCase):
              "unless": "shop/claim", "wait": 0.1},
             {"tap": "shop/claim", "wait": 0.1}, {"tap": "shop/close", "wait": 0.1}]})
         self.app.switch("freebies", True)
-        self.app.set_dry_run(False)
         self.app.start()
         until = time.monotonic() + 30
         while "closes" not in self.game.events and time.monotonic() < until:
@@ -709,11 +884,44 @@ class WholeBotTest(unittest.TestCase):
         self.assertEqual([e for e in self.game.events if "scrolls" not in e],
                          ["opens the shop", "claims", "closes"], list(self.app.lines))
 
+    def wait_for(self, *states):
+        until = time.monotonic() + 15
+        while self.app.trial.state not in states and time.monotonic() < until:
+            time.sleep(0.02)
+        self.assertIn(self.app.trial.state, states, self.app.trial_look())
+
+    def test_try_it(self):
+        self.picture("main/shop_button", pretend.SHOP, "main")
+        self.picture("shop/title", pretend.TABLES, "shop")
+        self.game.where = "main"
+        self.app.save_macro("open", {"when": "main/shop_button", "steps": [
+            {"tap": "main/shop_button", "then_see": "shop/title", "wait": 0.1}]})
+        self.app.try_once("open")
+        self.wait_for("done")
+        look = self.app.trial_look()
+        self.assertEqual((look["taps"], [e["ok"] for e in look["events"]]), (1, [True] * 4))
+        self.assertEqual(len(self.app.shots), look["events"][-1]["shot"] + 1)
+        self.game.where, self.game.events[:] = "main", []
+        self.app.try_once("open", careful=True)
+        self.wait_for("asking")
+        self.assertEqual(self.app.trial_look()["events"][-1]["ok"], "ask")
+        for busy in (self.app.start, self.app.record, self.app.snap,
+                     lambda: self.app.try_once("open")):
+            self.assertRaises(config.ConfigError, busy)
+        self.assertEqual(self.game.events, [])
+        self.app.trial_stop()
+        self.wait_for("stopped")
+        self.assertEqual(self.app.trial_look()["taps"], 0)
+        self.assertEqual(self.game.events, [])
+        self.app.try_once("open", careful=True)
+        self.wait_for("asking")
+        self.app.trial_go()
+        self.wait_for("done")
+        self.assertEqual(self.game.events, ["opens the shop"])
+        self.assertNotIn("ask", [e["ok"] for e in self.app.trial_look()["events"]])
+
 
 class ShippedFilesTest(unittest.TestCase):
-    def test_dry_run_is_on(self):
-        self.assertTrue(config.read_json(config.FILE)["dry_run"])
-
     def test_guides_ask_for_everything_they_use(self):
         def used(value):
             if isinstance(value, dict):
@@ -729,6 +937,8 @@ class ShippedFilesTest(unittest.TestCase):
             asked = {q["key"] for q in guide["ask"]}
             never = {q["key"] for q in guide["ask"] if q.get("kind") == "never"}
             self.assertEqual(used(guide["macro"]), asked - never, path.stem)
+            for question in guide["ask"]:  # such as shop/claim_button
+                self.assertRegex(question.get("save_as", "a/b"), r"^(?!never/)[a-z_]+/[a-z_]+$")
             self.assertTrue(guide["title"] and guide["about"] and guide["record"])
             macros.check_keys(path.stem, guide["macro"], macros.MACRO_KEYS)
             for step in guide["macro"].get("steps", []):
@@ -740,7 +950,7 @@ class ConnectionTest(unittest.TestCase):
         answers = iter(answers)
         with mock.patch.object(connection, "listed", lambda adb: next(answers)), \
                 mock.patch.object(connection, "listening", lambda port: port in ports), \
-                mock.patch.object(connection, "call") as self.call, \
+                mock.patch.object(connection, "call", return_value=b"") as self.call, \
                 mock.patch.object(connection, "has_game", lambda a, s, g: s in with_game):
             return connection.find_device("adb", "game")
 
@@ -860,6 +1070,10 @@ class ConnectTest(FolderTest):
         self.devices, self.apps = dict.fromkeys(sorted(both), "device"), both
         self.boot = dict.fromkeys(both, "same")
         self.assertIn("device", self.app.connect())
+        self.assertEqual(self.saved(), "auto")
+        dev = device.Device(config.load(), lambda _: None)
+        dev.connect()  # as Start and Record do
+        self.assertIn(dev.serial, both)
 
     def test_tries_the_next_adb(self):
         self.adbs, self.devices, self.apps = ["bad", "adb1"], {"P": "device"}, {"P"}

@@ -55,7 +55,6 @@ label.check { display: inline-flex; gap: 8px; align-items: center; cursor: point
 .segments { display: inline-flex; background: var(--raised); border-radius: 9px; padding: 3px; }
 .segments button { border: 0; background: none; border-radius: 7px; padding: 5px 12px; cursor: pointer; color: var(--soft); }
 .segments button[aria-pressed=true] { background: var(--card); color: var(--text); font-weight: 600; box-shadow: 0 1px 2px #0003; }
-.segments button.live[aria-pressed=true] { background: light-dark(#157347, #2c8a5e); color: #fff; }
 
 /* Top bar */
 #top { display: flex; align-items: center; gap: 16px; padding: 10px 20px; background: var(--card); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
@@ -111,6 +110,7 @@ button.pic:hover { border-color: var(--accent); }
 .tile.pickable input[type=text] { width: 100%; padding: 3px 7px; font-size: 13px; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; }
 .choice.chip { padding: 7px 12px; }
+.choice.chip.idea { padding: 2px 9px; border-width: 1px; font-size: 13px; }
 
 /* Editor */
 .editor { display: grid; grid-template-columns: minmax(380px, 1fr) minmax(380px, 1fr); height: 100%; }
@@ -123,6 +123,16 @@ button.pic:hover { border-color: var(--accent); }
 .number { width: 24px; height: 24px; border-radius: 50%; background: var(--raised); display: grid; place-items: center; font-size: 13px; flex: none; }
 .number.ok { background: light-dark(#d8f0e3, #1f4534); color: var(--good); }
 .number.no { background: var(--bad-soft); color: var(--bad); }
+.number.maybe { background: light-dark(#fff0cc, #42371a); color: var(--accent); }
+.step.waiting { opacity: .6; }
+.events { padding: 0 10px 8px; }
+.event { display: flex; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-radius: 7px; padding: 4px 8px; font-size: 13.5px; cursor: pointer; }
+.event:hover:enabled, .event.on { background: var(--raised); }
+.event:disabled { cursor: default; color: inherit; }
+.event time { color: var(--soft); font-variant-numeric: tabular-nums; }
+.event .mark { width: 14px; text-align: center; font-weight: 700; color: var(--good); }
+.event.no, .event.no .mark { color: var(--bad); } .event.maybe .mark, .event.asks .mark { color: var(--accent); }
+.result.good { border-color: var(--good); } .result.bad { border-color: var(--bad); }
 .options { border-top: 1px solid var(--line); padding: 12px 14px; }
 .field { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 14px; align-items: center; }
 .field > .soft.small { grid-column: 2; }
@@ -135,8 +145,9 @@ button.pic:hover { border-color: var(--accent); }
 .phone { background: light-dark(#e4e6ea, #0f1115); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); }
 .phone .tools { padding: 10px 14px; display: flex; gap: 8px; align-items: center; background: var(--card); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .ask { padding: 9px 14px; background: var(--accent-fill); color: #221700; display: flex; gap: 10px; align-items: center; }
-.ask { flex-wrap: wrap; }
+.ask { flex-wrap: wrap; } .ask .grow { flex: 1 1 260px; }
 .ask .btn { background: #fff5; border-color: transparent; color: inherit; }
+.ask .btn[aria-pressed=true] { background: #fff; font-weight: 600; }
 .ask .btn.next { background: #221700; color: #fff; }
 .view { flex: 1; min-height: 0; overflow: auto; display: flex; padding: 12px; }
 .sheet { position: relative; margin: auto; flex: none; line-height: 0; touch-action: none; user-select: none; }
@@ -147,6 +158,7 @@ svg .shade { fill: #000a; stroke: none; }
 svg .had { fill: none; stroke: #c4c9d1; stroke-dasharray: 4 4; }
 svg .good { fill: none; stroke: #2ee68a; } svg .bad { fill: none; stroke: #ff4d4d; }
 svg .area { fill: #38bdf81f; stroke: #38bdf8; } .sheet.pick svg .area { fill: none; } svg .point { fill: #ff2d2d; stroke: #fff; }
+svg .cover { opacity: .75; image-rendering: pixelated; }
 svg .handle { fill: #fff; stroke: #e9a92f; }
 svg .fall { stroke: #ff2d2d; fill: none; } svg .draw { fill: #e9a92f33; stroke: #e9a92f; }
 svg * { vector-effect: non-scaling-stroke; stroke-width: 2.5; }

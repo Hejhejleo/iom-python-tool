@@ -4,8 +4,8 @@
   "name": "event",
   "record": "Start on the main screen of the game. Press Record, open the event, wait a few seconds and stop the recording.",
   "ask": [
-    {"key": "button", "ask": "Click the button that opens the event", "help": "Its label is often best, because the picture changes every month.", "skip": "I open it myself"},
-    {"key": "inside", "ask": "Click something that only shows inside the event", "help": "The name of a button at the bottom is best. Leave out numbers and anything that can get covered."}
+    {"key": "button", "save_as": "main/event_button", "ask": "Click the button that opens the event", "help": "Its label is often best, because the picture changes every month.", "skip": "I open it myself"},
+    {"key": "inside", "save_as": "event/title", "ask": "Click something that only shows inside the event", "help": "The name of a button at the bottom is best. Leave out numbers and anything that can get covered."}
   ],
   "macro": {
     "every": 3, "when": "$button", "unless": "$inside", "screen": "$inside",

@@ -87,6 +87,11 @@ export const confirm = (title, text, yes, danger = false) => dialog((close) => h
 export const list = (value) => (value === undefined || value === null ? [] : [value].flat());
 export const picture = (name) => app.state.pictures.find((p) => p.name === name);
 export const source = (p) => `/picture/${encodeURIComponent(p.name).replace('%2F', '/')}?v=${p.version}`;
+/** The part of the game a picture belongs to, for people: Shop for shop/claim_button. */
+export const section = (name) => {
+  const text = name.split('/')[0].replaceAll('_', ' ');
+  return text === 'never' ? 'Never tap' : text === 'main' ? 'Main screen' : text[0].toUpperCase() + text.slice(1);
+};
 export const title = (name) => name.split('/').pop().replaceAll('_', ' ');
 
 /** Does a name from a macro, such as event/flake_*, mean this picture? */
@@ -103,7 +108,7 @@ export function pic(name, onclick) {
   }
   const found = app.state.pictures.filter((p) => means(name, p.name));
   if (!found.length) return h('span.pic.missing', null, `${name} is missing`);
-  const text = name.includes('*') ? `${title(name).replace(' *', '')}, ${found.length} pictures` : title(name);
+  const text = name.includes('*') ? `${title(name).replace(' *', '')}, ${found.length} pictures` : [h('span.soft', null, `${section(name)} ›`), title(name)];
   return h(onclick ? 'button.pic' : 'span.pic', { title: name, onclick, type: onclick && 'button' },
     found.slice(0, 4).map((p) => h('img', { src: source(p), alt: '' })), text);
 }

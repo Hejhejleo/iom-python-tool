@@ -187,10 +187,7 @@ class Macro(Feature):
     def tick(self):
         self.taps = 0
         try:
-            if not self.right_screen(self.device.screen()):
-                return
-            for step in self.steps:
-                self._step(step)
+            self._round()
         except Done:
             pass
         except Failed as problem:
@@ -203,6 +200,12 @@ class Macro(Feature):
             return
         if self.taps:
             self.strikes = 0
+
+    def _round(self):
+        if not self.right_screen(self.device.screen()):
+            return
+        for self.at, step in enumerate(self.steps):
+            self._step(step)
 
     def _step(self, step):
         if not self._applies(step):
@@ -268,8 +271,6 @@ class Macro(Feature):
         self._count()
         self.log(f"{self.name}: {hit.name} ({hit.score:.2f})")
         self.device.tap(x, y)
-        self._after()
-
         self.device.wait(step.get("wait", 1.0))
         timeout = step.get("timeout", 5)
         if "then_see" in step and not self._until(step["then_see"], True, timeout):
@@ -291,20 +292,12 @@ class Macro(Feature):
         self._count()
         self.device.swipe(int(x1 * (width - 1)), int(y1 * (height - 1)),
                           int(x2 * (width - 1)), int(y2 * (height - 1)), step.get("ms", 400))
-        self._after("scroll")
         self.device.wait(step.get("wait", 1.0))
 
     def _count(self):
         if self.taps >= self.max_taps:
             raise Failed(f"stopped at its limit of {self.max_taps} taps")
         self.taps += 1
-
-    def _after(self, what="tap"):
-        if self.device.dry_run:
-            # Nothing was pressed, so the next screen will never come.
-            self.log(f"{self.name}: practice ends at the first {what}, because nothing really "
-                     "moves. Press Test in the editor to try the rest")
-            raise Done
 
     def _until(self, wanted, visible, timeout):
         end = time.monotonic() + timeout
