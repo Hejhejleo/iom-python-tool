@@ -121,10 +121,12 @@ export function sentence(step) {
   if (step.unless && !step.swipe) say.push('Unless ', either(step.unless), ' is showing: ');
   if (step.tap) {
     say.push('Tap ', either(step.tap));
-    if (step.repeat > 1) say.push(`, up to ${step.repeat} times`);
+    const until = step.repeat > 1 && step.then_see;
+    if (until) say.push(' until ', either(step.then_see), ' appears');
+    if (step.repeat > 1) say.push(until ? `, at most ${step.repeat} times` : `, up to ${step.repeat} times`);
     if (step.optional) say.push(', if it is there');
     if (step.not_like) say.push(', but not ', either(step.not_like));
-    if (step.then_see) say.push('. Then ', either(step.then_see), ' must appear');
+    if (step.then_see && !until) say.push('. Then ', either(step.then_see), ' must appear');
     if (step.then_gone) say.push('. Then ', either(step.then_gone), ' must be gone');
   } else if (step.wait_for) {
     say.push('Wait until ', either(step.wait_for), ` shows, at most ${step.timeout ?? 5} seconds`);

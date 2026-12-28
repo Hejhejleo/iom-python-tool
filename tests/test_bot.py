@@ -176,6 +176,35 @@ class MacroTest(FolderTest):
             macro.tick()
         self.assertEqual(len(dev.sent), 1)
 
+    def test_repeat_stops_when_it_appears(self):
+        """A menu button is still there when the menu is open, and would close it again."""
+        opened = icon(RED, 3)
+        self.image("menu/craft", opened)
+        menu = screen((self.title, 200, 20), (self.button, 100, 600), (opened, 300, 300))
+        step = {"repeat": 3, "then_see": "menu/craft", "timeout": 0.05}
+        self.assertEqual(len(self.taps([self.shop, menu, self.shop], **step)), 1)
+        self.assertEqual(len(self.taps([self.shop, self.shop, menu, self.shop], **step)), 2)
+        self.assertIn("tries again", self.log)
+        self.assertEqual(len(self.taps(self.shop, **step)), 3)
+        self.assertIn("did not appear", self.log)
+        gone = screen((self.title, 200, 20))
+        self.assertEqual(len(self.taps([self.shop, gone], **step)), 1)
+        self.assertIn("did not appear", self.log)
+
+    def test_repeat_does_not_tap_when_it_appears_late(self):
+        opened = icon(RED, 3)
+        self.image("menu/craft", opened)
+        menu = screen((self.title, 200, 20), (self.button, 100, 600), (opened, 300, 300))
+        dev = FakeDevice(self.shop)
+        macro = self.macro(dev, {"tap": "shop/claim", "repeat": 3, "then_see": "menu/craft"})
+
+        def until(*_args):  # it gives up, and just then the menu opens
+            dev.screens = [menu]
+            return False
+        macro._until = until
+        macro.tick()
+        self.assertEqual((len(dev.sent), macro.strikes), (1, 0))
+
     def test_blind_swipe_needs_a_screen(self):
         with self.assertRaisesRegex(config.ConfigError, "blind"):
             self.macro(FakeDevice(self.shop), {"swipe": [0.5, 0.8, 0.5, 0.2]}, when=[])
@@ -429,6 +458,19 @@ class TrialTest(FolderTest):
         macros.Macro(macros.FOLDER / "test.json", two, {}, two.log, {}).tick()
         self.assertEqual(one.sent, two.sent)
         self.assertEqual(len(one.sent), 2)
+
+    def test_tells_that_it_tries_again(self):
+        opened = icon(RED, 3)
+        self.image("menu/craft", opened)
+        menu = screen((self.title, 200, 20), (self.button, 100, 600), (opened, 300, 300))
+        step = {"tap": "shop/claim", "repeat": 3, "then_see": "menu/craft", "timeout": 0.05, "wait": 0.01}
+        self.assertEqual(self.run_on(self.Phone(self.shop, self.shop, menu, self.shop), step), "done")
+        self.assertEqual(sum("Tapped" in t for t in self.texts()), 2)
+        self.assertEqual(sum("tries again" in t for t in self.texts()), 1)
+        self.assertEqual(sum("appeared" in t for t in self.texts()), 1)
+        gone = screen((self.title, 200, 20))
+        self.assertEqual(self.run_on(self.Phone(self.shop, gone), step), "failed")
+        self.assertFalse(any("next step" in t for t in self.texts()))
 
     def test_says_why_not(self):
         self.assertEqual(self.run_on(self.Phone(screen()), {"tap": "shop/claim"}), "failed")

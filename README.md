@@ -185,7 +185,7 @@ Names starting with `@` are checks written in Python.
 | `wait` | seconds to wait, alone or after a tap (1) |
 | `if`, `unless` | skip the step if this is not / is on screen |
 | `optional` | go on if the image is not there |
-| `repeat` | tap or swipe up to this many times |
+| `repeat` | tap or swipe up to this many times. With `then_see`, it taps again only if that did not appear |
 | `offset` | `[x, y]` pixels next to the image. Can also be in the image's .json |
 | `not_like` | do not tap if this look-alike fits better |
 | `pick` | `"best"` taps the best of several. Normally it taps none of them |

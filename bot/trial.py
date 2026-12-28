@@ -243,6 +243,8 @@ class Followed:
             return True
         img, hits = self.device.last, None
         what = either(step["tap"])
+        if self.taps > self.first and "then_see" in step:
+            return False  # the tap before did not work, and that gets told
         if self.taps > self.first:
             self.note(True, f"{what} is not there any more, so on to the next step", img)
             return False
@@ -255,6 +257,12 @@ class Followed:
         on = " It goes on without it" if step.get("optional") else " So it ends here"
         self.note(True if step.get("optional") else None, f"{why}.{on}", img, **marks)
         return False
+
+    def _again(self, step):
+        again, what = super()._again(step), either(step["then_see"])
+        self.note(None if again else True, f"{what} did not appear, so it tries again" if again
+                  else f"{what} appeared", self.device.last)
+        return again
 
     def _count(self):
         if self.ask:

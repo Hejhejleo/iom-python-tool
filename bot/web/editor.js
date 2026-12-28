@@ -138,7 +138,8 @@ export function editor(page, options) {
     if (step.tap) {
       parts.push(field('What to tap', slot(step, 'tap', 'Click the button to tap', { base: 'button' }),
         'With more than one, whichever is there gets tapped.'),
-      field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'times')),
+      field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'times'),
+        step.then_see ? 'It taps again only if what must appear did not.' : 'It taps again as long as the button is there.'),
       field('Then must appear', slot(step, 'then_see', 'Click what appears after the tap', { base: 'label' }),
         'If it does not, the macro stops there instead of tapping on.'),
       field('Never confuse with', slot(step, 'not_like', 'Click the look-alike', { base: 'look_alike', many: true })),

@@ -35,6 +35,10 @@ class Failed(Exception):
     """The game did not react as the macro expected."""
 
 
+class NotSeen(Failed):
+    """What must appear after a tap did not. Another tap may help."""
+
+
 def names(value):
     return [value] if isinstance(value, str) else list(value or [])
 
@@ -248,13 +252,12 @@ class Macro(Feature):
         if not self._applies(step):
             return
         if "tap" in step:
+            if "then_see" in step:
+                return self._tap_until(step)
             for count in range(step.get("repeat", 1)):
                 if not self._tap(step):
-                    if count == 0 and not step.get("optional"):
-                        if self.all_taps:  # quiet when there was nothing to do at all
-                            self.log(f"{self.name}: no {' or '.join(names(step['tap']))} to tap, "
-                                     "so it ends here")
-                        raise Done
+                    if count == 0:
+                        self._nothing_to_tap(step)
                     return
         elif "wait_for" in step:
             if not self._until(step["wait_for"], True, step.get("timeout", 5)):
@@ -282,6 +285,38 @@ class Macro(Feature):
                     break  # the end of the list
         else:
             self.device.wait(step["wait"])
+
+    def _nothing_to_tap(self, step):
+        if step.get("optional"):
+            return
+        if self.all_taps:  # quiet when there was nothing to do at all
+            self.log(f"{self.name}: no {' or '.join(names(step['tap']))} to tap, so it ends here")
+        raise Done
+
+    def _tap_until(self, step):
+        """Taps again only if "then_see" did not appear. Many buttons also close what they open."""
+        missed = None
+        for left in reversed(range(step.get("repeat", 1))):
+            try:
+                if not self._tap(step):
+                    if missed:
+                        raise missed
+                    self._nothing_to_tap(step)
+                return
+            except NotSeen as problem:
+                if missed is problem or not left:
+                    raise
+                missed = problem
+                if not self._again(step):
+                    return
+
+    def _again(self, step):
+        """Is another tap needed? Not if it appeared just now, a bit late."""
+        if self.sees(self.device.screen(), step["then_see"]):
+            return False
+        self.log(f"{self.name}: {' or '.join(names(step['then_see']))} did not appear, "
+                 "so it tries again")
+        return True
 
     def _run(self, step):
         """Another macro, as one step. Nothing to do there is fine, a problem there stops this one too."""
@@ -356,7 +391,7 @@ class Macro(Feature):
         self.device.wait(step.get("wait", 1.0))
         timeout = step.get("timeout", 5)
         if "then_see" in step and not self._until(step["then_see"], True, timeout):
-            raise Failed(f"tapped {hit.name}, but {step['then_see']} did not appear")
+            raise NotSeen(f"tapped {hit.name}, but {step['then_see']} did not appear")
         if "then_gone" in step and not self._until(step["then_gone"], False, timeout):
             raise Failed(f"tapped {hit.name}, but {step['then_gone']} is still there")
         return True
