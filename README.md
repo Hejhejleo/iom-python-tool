@@ -90,8 +90,10 @@ Pictures are kept per screen of the game, and named after what they show: *Shop 
 the bot has already, it offers that one, and everywhere you need a picture you can choose
 **one you have** too.
 
-The **Pictures** page shows them all, and what uses them. Click one to rename, move it to another screen, replace or delete it,
-or to change how exactly it must match. Renaming also changes the macros that use it. Deleting can
+The **Pictures** page shows them all, and what uses them. Click a section to close or open it. Drag
+pictures to change their order or to put them in another section, and drag a section by its name.
+(The order is in `templates/order.json`.) Click one to rename, move it to another screen, replace or delete it,
+or to change how exactly it must match, and press **Save**. Renaming also changes the macros that use it. Deleting can
 be undone until you close the window. After that it is still in the folder `.trash`.
 
 **Find on the screen now** shows which ones the bot recognises at this moment. Something is not

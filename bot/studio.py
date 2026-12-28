@@ -121,7 +121,7 @@ class Studio:
         for name, error in session.broken.items():
             items.append({"name": name, "kind": "broken", "error": error, "enabled": False,
                           "data": None, "parent": None})
-        return {"items": items, "pictures": self._pictures(),
+        return {"items": items, "pictures": self._pictures(), "closed": self._order()["closed"],
                 "guides": self._guides(),
                 "checks": {name: (f.__doc__ or "").strip() for name, f in DETECTORS.items()}}
 
@@ -135,9 +135,41 @@ class Studio:
                 self.log(f"guide left out: {error}")
         return found
 
+    @staticmethod
+    def _order():
+        """How the user arranged the pictures, from templates/order.json. It is only for show.
+
+        sections: names in order. closed: the folded ones. pictures: {section: names in order}.
+        """
+        path = vision.TEMPLATES / "order.json"
+        try:
+            data = config.read_json(path) if path.exists() else {}
+            return {"sections": list(data.get("sections", [])), "closed": list(data.get("closed", [])),
+                    "pictures": {k: list(v) for k, v in data.get("pictures", {}).items()}}
+        except (ConfigError, AttributeError, TypeError, ValueError):  # no reason to stop for this
+            return {"sections": [], "closed": [], "pictures": {}}
+
+    def _save_order(self, order):
+        config.write_json(vision.TEMPLATES / "order.json", order)
+        self.revision += 1
+
+    def _arranged(self):
+        """The files of all pictures. Never-tap ones first, and what is new comes last."""
+        order = self._order()
+
+        def place(path):
+            group, name = path.parent.name, path.stem
+            return (group != "never", *self._rank(order["sections"], group),
+                    *self._rank(order["pictures"].get(group, []), name))
+        return sorted(vision.TEMPLATES.glob("*/*.png"), key=place)
+
+    @staticmethod
+    def _rank(names, name):
+        return (names.index(name) if name in names else len(names)), name
+
     def _pictures(self):
         found = []
-        for path in sorted(vision.TEMPLATES.glob("*/*.png")):
+        for path in self._arranged():
             picture = {"name": f"{path.parent.name}/{path.stem}", "info": {}, "error": None,
                        "version": path.stat().st_mtime_ns // 1000000}
             try:
@@ -447,7 +479,45 @@ class Studio:
                 old_path.with_suffix(".json").rename(new_path.with_suffix(".json"))
             for path, edited in edits:
                 config.write_json(path, edited)
+            order = self._order()
+            (group, short), (new_group, new_short) = name.split("/"), new.split("/")
+            if group == new_group and short in order["pictures"].get(group, []):  # keeps its place
+                order["pictures"][group] = [new_short if n == short else n
+                                            for n in order["pictures"][group]]
+                self._save_order(order)
             self.changed()
+
+    def move_picture(self, name, section, before=None):
+        """Puts a picture in a section, before another one there, or at the end. Gives its name."""
+        short = name.split("/")[-1]
+        new = f"{section}/{short}"
+        picture_path(new)
+        with self.lock:
+            if not picture_path(name).exists():
+                raise ConfigError(f"There is no picture {name}")
+            if new != name:
+                self.rename_picture(name, new)
+            there = [p.stem for p in self._arranged() if p.parent.name == section and p.stem != short]
+            there.insert(there.index(before) if before in there else len(there), short)
+            order = self._order()
+            order["pictures"][section] = there
+            self._save_order(order)
+        return {"name": new}
+
+    def move_section(self, name, before=None):
+        """Puts a section before another one, or at the end."""
+        with self.lock:
+            there = [n for n in dict.fromkeys(p.parent.name for p in self._arranged())
+                     if n not in (name, "never")]
+            there.insert(there.index(before) if before in there else len(there), name)
+            self._save_order({**self._order(), "sections": there})
+
+    def fold_sections(self, names, closed):
+        """Closes or opens sections on the Pictures page."""
+        with self.lock:
+            order = self._order()
+            rest = [n for n in order["closed"] if n not in names]
+            self._save_order({**order, "closed": rest + (list(names) if closed else [])})
 
     def delete_picture(self, name):
         path = picture_path(name)

@@ -405,6 +405,49 @@ class ShapeTest(FolderTest):
         self.assertIsNone(self.app.inspect(0, at, anywhere=True)["same"])
 
 
+class ArrangeTest(FolderTest):
+    """The order of the pictures, as the user drags them."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("shop/buy", "main/menu", "never/gem"):
+            self.image(name, self.button)
+        self.app = studio.Studio()
+
+    def names(self):
+        return [p["name"] for p in self.app.state()["pictures"]]
+
+    def test_order(self):
+        self.assertEqual(self.names(), ["never/gem", "main/menu", "shop/buy", "shop/claim", "shop/title"])
+        self.app.move_picture("shop/title", "shop", before="buy")
+        self.app.move_section("shop", before="main")
+        self.assertEqual(self.names(), ["never/gem", "shop/title", "shop/buy", "shop/claim", "main/menu"])
+        self.image("shop/another", self.button)  # new ones come last
+        self.app.rename_picture("shop/title", "shop/name")
+        self.assertEqual(self.names()[1:5], ["shop/name", "shop/buy", "shop/claim", "shop/another"])
+
+    def test_to_another_section(self):
+        self.app.save_macro("m", {"when": "shop/title", "steps": [{"tap": "shop/claim"}]})
+        self.assertEqual(self.app.move_picture("shop/claim", "main", before="menu"),
+                         {"name": "main/claim"})
+        self.assertEqual(self.names()[1:3], ["main/claim", "main/menu"])
+        self.assertEqual(config.read_json(macros.FOLDER / "m.json")["steps"], [{"tap": "main/claim"}])
+        self.image("shop/menu", self.button)
+        for name, section in (("shop/menu", "main"), ("shop/buy", "never"), ("never/gem", "shop"),
+                              ("shop/buy", "../x"), ("shop/none", "main")):
+            with self.assertRaises(config.ConfigError):
+                self.app.move_picture(name, section)
+        self.assertIn("never/gem", self.names())
+
+    def test_closed_and_broken_file(self):
+        self.app.fold_sections(["shop", "main"], True)
+        self.app.fold_sections(["main"], False)
+        self.assertEqual(self.app.state()["closed"], ["shop"])
+        for text in ("nonsense", "[1]", '{"pictures": 3}'):
+            (vision.TEMPLATES / "order.json").write_text(text)
+            self.assertEqual(len(self.names()), 5)
+
+
 class CollectorTest(FolderTest):
     AREA = [0.1, 0.2, 0.9, 0.9]
 

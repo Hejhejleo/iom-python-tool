@@ -103,6 +103,13 @@ button.pic:hover { border-color: var(--accent); }
 .frame.big { height: 170px; } .frame.big img { max-height: 150px; min-width: 60px; }
 .tile b { overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 14px; }
 
+.fold { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: 0; padding: 4px 0; text-align: left; cursor: pointer; }
+.fold .arrow { width: 14px; color: var(--soft); }
+.part { border-radius: var(--radius); padding: 12px 0; } /* no gaps between them, to drop things anywhere */
+.part.drop { outline: 2px dashed var(--accent-fill); outline-offset: 0; }
+.part.drop-before { box-shadow: inset 0 3px var(--accent-fill); } .part.drop-after { box-shadow: inset 0 -3px var(--accent-fill); }
+.tile.drop-before { box-shadow: -8px 0 0 -4px var(--accent-fill); } .tile.drop-after { box-shadow: 8px 0 0 -4px var(--accent-fill); }
+
 .tile.pickable { cursor: default; }
 .tile.pickable.on { border-color: var(--accent-fill); box-shadow: 0 0 0 1px var(--accent-fill); }
 .tile.pickable .frame { cursor: pointer; }
@@ -166,6 +173,7 @@ svg * { vector-effect: non-scaling-stroke; stroke-width: 2.5; }
 /* Dialogs and toasts */
 dialog { border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--text); padding: 22px; width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 40px); overflow: auto; }
 dialog.wide { width: min(780px, calc(100vw - 32px)); }
+dialog .foot { position: sticky; bottom: -22px; margin: 0 -22px -22px; padding: 14px 22px; background: var(--card); border-top: 1px solid var(--line); }
 dialog::backdrop { background: #0008; }
 .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .choice { text-align: left; background: var(--bg); border: 2px solid var(--line); border-radius: var(--radius); padding: 14px; cursor: pointer; }

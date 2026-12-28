@@ -37,22 +37,39 @@ const watching = new Set();
 function details(name) {
   const p = picture(name);
   const never = name.startsWith('never/');
-  const set = (values) => attempt(async () => { await api('set_picture', { name, values }); await app.refresh(); });
   return dialog((close) => {
     const used = uses(name);
-    const [group, short] = name.split('/');
+    const [group] = name.split('/');
     let part = group;
-    const rename = h('input', { type: 'text', value: short, 'aria-label': 'Name' });
+    const changes = {}; // settings that are not saved yet
+    const wanted = () => `${part}/${tidy(rename.value)}`;
+    const dirty = () => wanted() !== name || Object.keys(changes).length > 0;
+    const check = () => { save.disabled = !dirty(); };
+    const set = (values) => { Object.assign(changes, values); check(); };
+    /** Saves everything at once. Gives the name it has now, or nothing if that did not work. */
+    const store = (el) => attempt(async () => {
+      const now = wanted();
+      if (!tidy(rename.value)) throw new Error('Give it a name first');
+      if (now !== name) await api('rename_picture', { name, new: now }); // first, as this can be refused
+      if (Object.keys(changes).length) await api('set_picture', { name: now, values: changes });
+      await app.refresh();
+      return now;
+    }, el);
+    const save = button('Save', async (e) => {
+      if (await store(e.currentTarget)) { close(); toast('Saved'); }
+    }, 'main', { disabled: true });
+    const rename = h('input', { type: 'text', value: title(name), 'aria-label': 'Name', oninput: () => check(),
+      onkeydown: (e) => { if (e.key === 'Enter' && dirty()) save.click(); } });
     const strict = h('span.soft.small', null, `${Math.round((p.info.threshold ?? 0.9) * 100)}%`);
     const [right, down] = p.info.offset || [0, 0];
     const beside = [right, down].map((value, i) => h('input', { type: 'number', value, 'aria-label': i ? 'Pixels down' : 'Pixels to the right',
-      onchange: () => {
+      oninput: () => {
         const values = beside.map((b) => Math.round(+b.value) || 0);
         set({ offset: values.some(Boolean) ? values : null });
       } }));
     const field = (label, control, help) => h('div.field', null, h('span', null, label), control, help && h('span.soft.small', null, help));
     return h('div.stack', null,
-      h('div.row', null, h('h2.grow', null, `${section(name)} › ${title(name)}`), button('Close', () => close(), 'quiet')),
+      h('div.row', null, h('h2.grow', null, `${section(name)} › ${title(name)}`), button('Cancel', () => close(), 'quiet')),
       h('div.frame.big', null, h('img', { src: source(p), alt: '' })),
       p.error && h('p.error', null, p.error),
       h('div', null, h('h3', null, 'What it is for'),
@@ -60,16 +77,11 @@ function details(name) {
           : used.length ? used.map((u) => h('p.row', { style: 'gap: 6px' },
             h('button.pic', { type: 'button', style: 'padding-left: 8px', onclick: () => { close(); app.go('editor', { name: u.macro }); } }, u.macro), u.role))
             : h('p.soft', null, 'Nothing uses it, so it can go.')),
-      !never && field('Which screen', sectionPicker(group, (value) => { part = value; }), 'Then press Rename.'),
-      field('Name', h('div.row', null, rename, button('Rename', async (e) => {
-        const wanted = `${part}/${tidy(rename.value)}`;
-        if (wanted === name) return;
-        const done = await attempt(async () => { await api('rename_picture', { name, new: wanted }); await app.refresh(); return true; }, e.currentTarget);
-        if (done) { close(); toast('Renamed, everywhere it is used'); }
-      })), 'Macros that use it follow along.'),
+      !never && field('Which screen', sectionPicker(group, (value) => { part = value; check(); })),
+      field('Name', rename, 'Macros that use it follow along.'),
       field('How alike it must be', h('div.row', null, h('input.grow', { type: 'range', min: 60, max: 99, value: Math.round((p.info.threshold ?? 0.9) * 100),
         'aria-label': 'How alike it must be',
-        oninput: (e) => { strict.textContent = `${e.target.value}%`; }, onchange: (e) => set({ threshold: e.target.value / 100 }) }), strict),
+        oninput: (e) => { strict.textContent = `${e.target.value}%`; set({ threshold: e.target.value / 100 }); } }), strict),
       'Lower finds it more easily, but may mistake other things for it. Things to collect have their own setting.'),
       !never && field('Tap beside it', h('div.row', null, beside[0], 'right', beside[1], 'down'), 'For a label under a button, for example. 0 and 0 taps the middle.'),
       h('label.check', null, h('input', { type: 'checkbox', checked: p.info.colour === false, onchange: (e) => set({ colour: e.target.checked ? false : null }) }), 'Any colour will do'),
@@ -77,10 +89,12 @@ function details(name) {
       never && h('label.check', null, h('input', { type: 'checkbox', checked: p.info.blocks === 'screen',
         onchange: (e) => set({ blocks: e.target.checked ? 'screen' : null }) }), 'Tap nothing at all while this is showing'),
       !p.info.screen && h('p.small.soft', null, 'This is an old picture that does not know its screen size. Replace it if it is not found on your device.'),
-      h('div.row', null, button('Replace', async () => {
+      h('div.row.foot', null, button('Replace the picture', async (e) => {
+        const now = dirty() ? await store(e.currentTarget) : name;
+        if (!now) return;
         close();
-        if (await capture(`Click the new ${title(name)}`, { group, base: short, replace: name, many: !used.some((u) => u.role.includes('taps')), anywhere: !p.info.area })) toast('Replaced');
-      }), h('span.grow'), button('Delete', async () => {
+        if (await capture(`Click the new ${title(now)}`, { group: now.split('/')[0], base: title(now), replace: now, many: !used.some((u) => u.role.includes('taps')), anywhere: !('area' in changes ? changes.area : p.info.area) })) toast('Replaced');
+      }), button('Delete', async () => {
         if (used.length && !(await confirm(`Delete ${title(name)}?`,
           `${[...new Set(used.map((u) => u.macro))].join(', ')} still uses it and may stop working without it.`, 'Delete anyway', true))) return;
         if (never && !(await confirm('Delete this protection?', 'The bot may tap this from now on.', 'Delete', true))) return;
@@ -89,27 +103,110 @@ function details(name) {
         close();
         await app.refresh();
         toast('Picture deleted', { action: 'Undo', run: async () => { await attempt(() => api('undo', { key: answer.undo })); await app.refresh(); } });
-      }, 'danger')));
+      }, 'danger'), h('span.grow'), save));
   });
+}
+
+let dragged = null; // what is being dragged: {picture} or {section}
+let waiting = null; // draws the page again after it
+
+const forget = () => {
+  dragged = null;
+  document.querySelectorAll('.drop, .drop-before, .drop-after').forEach((el) => el.classList.remove('drop', 'drop-before', 'drop-after'));
+  const draw = waiting;
+  waiting = null;
+  draw?.();
+};
+
+/** Makes el something to drag. */
+function drags(el, what) {
+  el.draggable = true;
+  el.addEventListener('dragstart', (e) => {
+    e.stopPropagation();
+    dragged = what;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', what.picture ?? what.section);
+  });
+  el.addEventListener('dragend', forget);
+  return el;
+}
+
+/** Lets things be dropped on el. mark(event) gives the class that shows where, or nothing if it cannot go there. */
+function takes(el, mark, drop) {
+  const marks = ['drop', 'drop-before', 'drop-after'];
+  el.addEventListener('dragover', (e) => {
+    const where = dragged && mark(e);
+    if (!where) return;
+    e.preventDefault();
+    e.stopPropagation();
+    document.querySelectorAll(marks.map((m) => `.${m}`).join()).forEach((other) => other.classList.remove(...marks));
+    el.classList.add(where);
+  });
+  el.addEventListener('dragleave', (e) => { if (!el.contains(e.relatedTarget)) el.classList.remove(...marks); });
+  el.addEventListener('drop', (e) => {
+    const where = dragged && mark(e);
+    if (!where) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const what = dragged;
+    forget();
+    attempt(async () => { await drop(what, where); await app.refresh(); });
+  });
+  return el;
 }
 
 export function pictures(page, options) {
   let text = '';
   let only = 'all';
-  const groups = h('div.stack', { style: 'gap: 24px' });
+  const groups = h('div');
 
   const draw = () => {
+    if (dragged) { waiting = draw; return; } // a new page would end the drag
     const shown = app.state.pictures.filter((p) => p.name.replaceAll('_', ' ').includes(text)
       && (only === 'all' || (only === 'unused' && !usable(p))
         || (only === 'seen' && look?.found.some((f) => f.name === p.name && f.boxes.length))));
-    const names = [...new Set(shown.map((p) => p.name.split('/')[0]))].sort((a, b) => (b === 'never') - (a === 'never') || a.localeCompare(b));
-    groups.replaceChildren(...(names.length ? names.map((group) => h('section.stack', null,
-      h('div', null, h('h2', null, section(group)),
-        group === 'never' && h('p.soft.small', null, 'The bot does not tap these or right next to them. Good for prices and "buy" buttons.')),
-      h('div.grid', null, shown.filter((p) => p.name.startsWith(`${group}/`)).map((p) => h('button.tile', { type: 'button', onclick: () => details(p.name) },
-        h('div.frame', null, h('img', { src: source(p), alt: '', loading: 'lazy' })), h('b', null, title(p.name)), about(p))))))
+    const names = [...new Set(shown.map((p) => p.name.split('/')[0]))];
+    const searching = Boolean(text) || only !== 'all'; // then a closed section would hide what was found
+    const folded = (group) => !searching && app.state.closed.includes(group);
+    groups.replaceChildren(...(names.length ? names.map((group, i) => part(group, names[i + 1],
+      shown.filter((p) => p.name.startsWith(`${group}/`)), folded(group)))
       : [h('div.card.empty', null, 'No pictures here.')]));
+    const closing = names.some((group) => !folded(group));
+    foldAll.textContent = closing ? 'Close all' : 'Open all';
+    foldAll.hidden = searching || names.length < 2;
+    foldAll.onclick = () => fold(names, closing);
   };
+  const foldAll = button('Close all', null, 'quiet');
+  const fold = (names, closed) => attempt(async () => { await api('fold_sections', { names, closed }); await app.refresh(); });
+
+  /** One section, with its pictures. next: the section after it. */
+  function part(group, next, mine, closed) {
+    const never = group === 'never';
+    // Never-tap pictures and normal ones cannot turn into each other.
+    const fits = () => dragged.picture && dragged.picture.startsWith('never/') === never;
+    const half = (e, el, down) => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      return (down ? e.clientY > top + height / 2 : e.clientX > left + width / 2) ? 'drop-after' : 'drop-before';
+    };
+    const tile = (p, i) => {
+      const el = drags(h('button.tile', { type: 'button', onclick: () => details(p.name) },
+        h('div.frame', null, h('img', { src: source(p), alt: '', loading: 'lazy', draggable: 'false' })), h('b', null, title(p.name)), about(p)), { picture: p.name });
+      return takes(el, (e) => fits() && dragged.picture !== p.name && half(e, el, false), ({ picture: name }, where) => {
+        const before = where === 'drop-before' ? p : mine.slice(i + 1).find((other) => other.name !== name);
+        return api('move_picture', { name, section: group, before: before ? before.name.split('/')[1] : null });
+      });
+    };
+    const head = h('button.fold', { type: 'button', 'aria-expanded': String(!closed), title: closed ? 'Open' : 'Close', onclick: () => fold([group], !closed) },
+      h('span.arrow', { 'aria-hidden': 'true' }, closed ? '▸' : '▾'), h('h2', null, section(group)), h('span.soft.small', null, String(mine.length)));
+    if (!never) drags(head, { section: group });
+    const el = h('section.part.stack', null, h('div', null, head,
+      never && !closed && h('p.soft.small', null, 'The bot does not tap these or right next to them. Good for prices and "buy" buttons.')),
+    !closed && h('div.grid', null, mine.map(tile)));
+    return takes(el, (e) => (dragged.section ? !never && dragged.section !== group && half(e, el, true) : fits() && 'drop'),
+      (what, where) => (what.section
+        ? api('move_section', { name: what.section, before: where === 'drop-before' ? group : next === what.section ? null : next ?? null })
+        : api('move_picture', { name: what.picture, section: group })));
+  }
 
   const filter = h('div.segments', { role: 'group', 'aria-label': 'Show' });
   const setFilter = (value) => {
@@ -138,7 +235,7 @@ export function pictures(page, options) {
     lookButton, button('+ Add icons', () => app.go('icons'), 'main'), button('+ Never tap this', async () => {
       if (await capture('Click something it must never tap', { group: 'never', base: 'no_go', many: true, anywhere: true })) toast('It will never tap that');
     })),
-    h('div.row.wrap', null, filter, h('input', { type: 'search', placeholder: 'Search pictures', 'aria-label': 'Search pictures',
+    h('div.row.wrap', null, filter, foldAll, h('span.soft.small.grow', null, 'Drag pictures and sections to put them in order.'), h('input', { type: 'search', placeholder: 'Search pictures', 'aria-label': 'Search pictures',
       oninput: (e) => { text = e.target.value.toLowerCase().replaceAll('_', ' '); draw(); } })),
     groups));
   if (options.look) lookButton.click();

@@ -10,8 +10,9 @@ export const valid = (name) => /^[\p{L}\p{N}_-]+$/u.test(name);
 let last = 'main'; // the part that was used last
 export const lastSection = () => last;
 
-export const sections = () => [...new Set([...SCREENS.map(([name]) => name),
-  ...app.state.pictures.map((p) => p.name.split('/')[0]).sort()])].filter((name) => name !== 'never');
+/** All parts of the game, in the order the user gave them on the Pictures page. */
+export const sections = () => [...new Set([...app.state.pictures.map((p) => p.name.split('/')[0]),
+  ...SCREENS.map(([name]) => name)])].filter((name) => name !== 'never');
 
 /** Buttons for the parts of the game, and a field for another one. */
 export function sectionPicker(now, change) {
@@ -116,7 +117,7 @@ export function library({ ask = 'Pictures you have', first = null, fresh = false
     const groups = h('div.stack');
     const draw = (text) => {
       const shown = usable().filter((p) => `${section(p.name)} ${p.name}`.toLowerCase().replaceAll('_', ' ').includes(text.toLowerCase().replaceAll('_', ' ')));
-      const names = [...new Set(shown.map((p) => p.name.split('/')[0]))].sort((a, b) => (b === first) - (a === first) || a.localeCompare(b));
+      const names = [...new Set(shown.map((p) => p.name.split('/')[0]))].sort((a, b) => (b === first) - (a === first));
       groups.replaceChildren(...(names.length ? names.map((group) => h('section.stack.tight', null, h('h3', null, section(group)),
         h('div.grid', null, shown.filter((p) => p.name.startsWith(`${group}/`)).map((p) => h('button.tile', { type: 'button', onclick: () => close(p.name) },
           h('div.frame', null, h('img', { src: source(p), alt: '' })), h('b', null, title(p.name)))))))
