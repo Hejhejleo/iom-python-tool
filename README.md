@@ -7,6 +7,8 @@ Runs on Windows, macOS and Linux, with an emulator or a real Android phone.
     python main.py run      # no window, Ctrl+C stops
     python main.py check    # what does it recognise right now? also writes screen.png
 
+Working on the code, or an AI agent? See [AGENTS.md](AGENTS.md).
+
 ## Getting started
 1. Start the emulator, or plug in the phone with USB debugging on, and open the game.
 2. Press **Connect**. The bot finds the device. If there are several it asks which one, and if there is

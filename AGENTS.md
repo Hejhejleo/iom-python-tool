@@ -1,0 +1,82 @@
+# For agents working on this repo
+
+A bot for the mobile game Idle Obelisk Miner. It looks at screenshots over adb, finds small pictures in
+them, and taps. Users make their own macros in a window, by clicking on screenshots. `README.md` is the
+user manual and describes the file formats: read it first.
+
+## What matters here
+1. **Users extend it, without code.** The event changes every month. Before you add code for one screen,
+   ore or button, check whether a guide (`guides/*.json`) or a general tool in the window covers it.
+2. **It never taps the wrong thing.** A tap can spend gems. See the safety rules below.
+3. **It starts empty.** Do not ship macros or pictures. `macros/` and `templates/` hold the user's own
+   work, are not in git, and may be the only copy: do not change or delete them.
+4. **Any device.** Windows is the main target, with emulators or a phone, in any screen size. Do not
+   assume pixel sizes (use `vision.game_scale`) or how one account looks.
+5. **Simple to use.** Plain, short words in the window, one clear next step, and errors that say what to do.
+
+## Run and test
+    python -m pip install -r requirements.txt       # Python 3.11, only opencv-python and numpy
+    python -m unittest discover tests               # all tests, about 15 seconds
+    python -m unittest tests.test_bot.MacroTest     # one group
+    python -m tests.pretend                         # the window, on a pretend phone and game
+
+**Use the pretend game for anything in the window.** Open the address it prints. It uses a temporary
+folder, plays through the game while you record, and prints what each tap hits. `SPENDS GEMS` there is a
+bug. `--devices none`, `two` or `unauthorized` try Connect. It is only a drawing, so finding and clicking
+icons should also be checked on real screenshots, if the user has some.
+
+The page has no build step, so reload to see a change. Restart after changing Python. Syntax check:
+`node --check --input-type=module < bot/web/guide.js`.
+
+`python main.py` reaches a real device if there is one. Ask the user before you tap on it.
+
+## Where things are
+| | |
+|---|---|
+| `bot/connection.py`, `device.py` | finding adb and the device; screenshots, taps, `dry_run` |
+| `bot/vision.py` | pictures (`Template`) and finding them (`find`) |
+| `bot/macros.py` | `Macro`: steps, menus (`screen`, `under`), and the checks before a tap |
+| `bot/collect.py` | `Collector`: a macro that keeps tapping ores and falling things |
+| `bot/engine.py` | `Session`: one run, all macros in turn on one thread |
+| `bot/rehearse.py` | tries a macro on a recording. Must agree with what `macros.py` really does |
+| `bot/pointer.py`, `finder.py` | the box around a click; finding icons in a recording |
+| `bot/studio.py` | `Studio`: everything the window can ask for |
+| `bot/server.py` | the local web server, and its key |
+| `bot/web/` | the page, plain JavaScript modules. `app.js` starts it, `ui.js` has the helpers |
+| `bot/web/guide.js` | asks a guide's questions and fills in its macro (`fill`) |
+| `guides/` | the guides themselves |
+| `bot/features/` | for behaviour a macro cannot do, in Python. Empty now |
+
+**Page and Python:** every public method of `Studio` is a request, `api('save_macro', {...})` in
+JavaScript. So a public method is reachable from the page: start helpers with `_`. Raise `ConfigError`
+for mistakes a user can fix, the page shows its text. News goes the other way over `/events`: `pulse()`
+has the small things that change all the time, and a higher `revision` makes the page read `state()` again.
+
+**Settings:** `config.json` is shared, `config.local.json` is this computer's and wins. Switches go in
+the local one.
+
+## Safety rules to keep
+- Practice (`dry_run`) stays on in `config.json`.
+- No blind taps: a macro taps only a picture it sees, once, in its place, in two screenshots in a row.
+  Swipes need a screen too. Only collectors tap from one screenshot, and stay inside their area.
+- Pictures in `templates/never` block taps on and near them. `gem_price` is shipped for this reason.
+- The game must be the app in front. Limits on taps per run and on failures in a row stay.
+- When unsure, the bot does nothing and says why in the log.
+- The window listens on 127.0.0.1 only, and needs its key.
+
+## Changing things
+- **A new kind of step:** `STEP_KEYS` and `_step` in `macros.py`, `rehearse.py`, `sentence` in `ui.js`,
+  the editor, the README table, and a test.
+- **A new guide:** a file in `guides/`, see "Add a guide" in the README. A test checks that its answers
+  and questions match. Try it on the pretend game.
+- **A new page:** a function in `bot/web/`, listed in `PAGES` in `app.js`.
+- Fix a bug with a test that fails first. Match the style: small functions, comments that say why.
+- Update the README when users see a difference, and this file when agents would.
+
+## Good to know
+- Pictures survive only about 5% difference in size. That is why users make their own.
+- `under` does two things: the parent must be switched on and, if it has a `screen`, be open.
+- In practice a macro ends at its first tap or scroll, since nothing really moves.
+- The game ignores instant taps, so a tap is an 80 ms swipe that stays put.
+- On Windows, `adb` programs of different emulators can stop each other's server.
+- This repo is public: no screenshots of someone's account, device addresses, or personal details.

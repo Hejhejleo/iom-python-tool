@@ -15,6 +15,7 @@ import numpy as np
 
 from bot import (capture, config, connection, device, engine, finder, macros, pointer, server,
                  studio, vision)
+from tests import pretend
 
 GREEN, RED, BLUE = (60, 180, 20), (40, 30, 170), (200, 90, 30)
 
@@ -664,6 +665,49 @@ class ScrollTest(FolderTest):
         sent, log = self.run_on(dev)
         self.assertEqual(sent, [])
         self.assertIn("practice ends at the first scroll", log)
+
+
+class WholeBotTest(unittest.TestCase):
+    """Everything together, on the pretend game."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.game = pretend.Game(say=lambda text: None)
+        for patch in self.game.patches(Path(folder.name)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.app = studio.Studio()
+
+    def picture(self, name, box, where, scrolled=0):
+        self.game.where, self.game.scrolled = where, scrolled
+        self.app._use(studio.Shots([self.game.screen()]), [0])
+        self.app.save_picture(name, 0, list(box), anywhere=where == "shop" and scrolled > 0)
+
+    def test_connect_open_scroll_claim_close(self):
+        self.assertTrue(self.app.connect()["in_front"])
+        down = pretend.TOP - 1500
+        x, y, w, h = pretend.CLAIM
+        self.picture("shop/open", pretend.SHOP, "main")
+        self.picture("shop/title", pretend.TABLES, "shop")
+        self.picture("shop/close", pretend.CLOSE, "shop")
+        self.picture("shop/claim", (x, y + down, w, h), "shop", 1500)
+        self.game.where = "main"
+        self.app.save_macro("freebies", {"every": 60, "when": "shop/open", "steps": [
+            {"tap": "shop/open", "then_see": "shop/title", "wait": 0.1},
+            {"swipe": [0.5, 0.75, 0.5, 0.45], "repeat": 10, "if": "shop/title",
+             "unless": "shop/claim", "wait": 0.1},
+            {"tap": "shop/claim", "wait": 0.1}, {"tap": "shop/close", "wait": 0.1}]})
+        self.app.switch("freebies", True)
+        self.app.set_dry_run(False)
+        self.app.start()
+        until = time.monotonic() + 30
+        while "closes" not in self.game.events and time.monotonic() < until:
+            time.sleep(0.05)
+        self.app.engine.stop()
+        self.app.engine.session.thread.join(5)
+        self.assertEqual([e for e in self.game.events if "scrolls" not in e],
+                         ["opens the shop", "claims", "closes"], list(self.app.lines))
 
 
 class ShippedFilesTest(unittest.TestCase):
