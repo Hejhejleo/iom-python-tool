@@ -1,4 +1,4 @@
-// Getting a picture: draw it on a screenshot, or take one you have.
+// Getting a picture: point at it on a screenshot, or take one you have.
 import { api, app, attempt, button, dialog, h, source, title, toast } from './ui.js';
 import { piece } from './phone.js';
 
@@ -21,7 +21,7 @@ export function keep(shot, box, { group, base, many = false, anywhere = false, r
         const crowded = places.length > 1 && !many;
         advice.className = crowded ? 'small error' : 'small soft';
         advice.textContent = [
-          crowded ? `${places.length} places on this screen look like it, so the bot would not tap. Draw it around something more special.`
+          crowded ? `${places.length} places on this screen look like it, so the bot would not tap. Pick something more special, or make the box bigger.`
             : places.length > 1 ? `Found ${places.length} of these on this screen.` : 'Only one on this screen, good.',
           looked > 1 ? `Seen in ${seen} of ${looked} pictures checked.` : '',
         ].join(' ');
@@ -47,7 +47,7 @@ export function keep(shot, box, { group, base, many = false, anywhere = false, r
       !replace && h('label.stack.tight', null, h('span', null, 'Name'), name),
       group !== 'never' && h('label.check', null, everywhere, 'It can be anywhere on the screen'),
       h('p.small.soft', null, 'Best is a piece that never changes: no numbers, timers or moving background.'),
-      h('div.row', { style: 'justify-content: flex-end' }, button('Draw again', () => close()), save));
+      h('div.row', { style: 'justify-content: flex-end' }, button('Change the box', () => close()), save));
   });
 }
 

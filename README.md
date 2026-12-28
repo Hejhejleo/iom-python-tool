@@ -32,17 +32,25 @@ you want to use.
 4. Go on to a collector or macro with them, or do another screen.
 
 It looks for things that stand out and stay in place, that there are several of, or that fall. It
-does not know what they are, so enemies and scenery show up too. Missing something? Draw a box
-around it in a macro or collector.
+does not know what they are, so enemies and scenery show up too.
+
+**Something missing?** Click it in the screenshot, for example a button with text or a picture in
+it. The bot works out the box around it. Is the box wrong?
+- **Smaller** and **Bigger** go through other guesses, such as only the picture in a button.
+- Drag a side or corner, drag the middle to move it, or click again on a better spot.
+- Arrow keys move it a little. With Shift they change its size.
+- Or draw the box yourself.
+
+**Fix the box** does the same for an icon it found. **Click them myself** skips the search.
 
 ## Make something new
 Press **+ New** and choose *Press buttons* or *Collect things*. Then:
 1. Press **Record**, do it once by hand in the game, and stop the recording.
-2. **Its screen**: draw a box around something only that screen has, such as its title.
+2. **Its screen**: click something only that screen has, such as its title.
 3. Press buttons: **+ Add a step** for each button. Click a step for more, such as what must appear
    after it.
-   Collect things: draw where it may tap, then a close box around each kind of ore (stays still)
-   and snowflake (falls). **Find them for me** suggests them from your recording. Gold versions need
+   Collect things: draw where it may tap, then click one of each kind of ore (stays still) and
+   snowflake (falls). **Find them for me** suggests them from your recording. Gold versions need
    their own picture.
 4. **Test** tries it on your recording and shows where it would tap. Nothing gets tapped.
 5. **Save**, then switch it on.
