@@ -14,8 +14,8 @@ from unittest import mock
 import cv2
 import numpy as np
 
-from bot import (capture, collect, config, connection, device, engine, finder, macros, pointer, server,
-                 studio, trial, vision)
+from bot import (capture, collect, config, connection, device, engine, finder, macros, pointer, rehearse,
+                 server, studio, trial, vision)
 from tests import pretend
 
 GREEN, RED, BLUE = (60, 180, 20), (40, 30, 170), (200, 90, 30)
@@ -213,6 +213,172 @@ class MacroTest(FolderTest):
         self.assertEqual(len(vision.find(self.shop, vision.load("shop/new")[0])), 1)
         with self.assertRaises(config.ConfigError):
             capture.save(self.shop, (300, 300, 50, 50), "shop/plain")
+
+
+class RunTest(FolderTest):
+    """A macro as a step of another one."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = icon(RED, 9)
+        self.image("main/open", self.other)
+        self.main = screen((self.other, 300, 300))
+        self.empty = screen((self.title, 200, 20))
+
+    def write(self, name, *steps, **extra):
+        path = macros.FOLDER / f"{name}.json"
+        path.write_text(json.dumps({"steps": list(steps), **extra}))
+        return path
+
+    def flow(self, dev, *steps, kind=macros.Macro, **extra):
+        self.write("open_shop", {"tap": "main/open", "then_see": "shop/title", "timeout": 0}, when="main/open")
+        path = self.write("flow", *steps or ({"run": "open_shop"}, {"tap": "shop/claim"}),
+                          when="main/open", enabled=True, **extra)
+        return kind(path, dev, {}, dev.log, {})
+
+    def test_runs_it_and_goes_on(self):
+        dev = FakeDevice(self.main, self.shop, self.empty)
+        flow = self.flow(dev)
+        flow.tick()  # the small one is switched off, which does not matter here
+        self.assertEqual([tuple(s[:2]) for s in dev.sent], [(324, 324), (124, 624)])
+        self.assertEqual((flow.taps, flow.all_taps, flow.strikes), (1, 2, 0))
+
+    def test_a_problem_in_it_stops_everything(self):
+        dev = FakeDevice(self.main, self.main)
+        flow = self.flow(dev)
+        flow.tick()
+        self.assertEqual((len(dev.sent), flow.strikes), (1, 1))
+        self.assertIn("open_shop: tapped main/open", dev.lines[-1])
+
+    def test_nothing_to_do_in_it_is_fine(self):
+        self.write("claim", {"tap": "main/open"}, {"tap": "main/open"}, when="shop/title")
+        dev = FakeDevice(self.shop, self.empty)
+        path = self.write("flow", {"run": "claim"}, {"tap": "shop/claim"}, when="shop/title")
+        macros.Macro(path, dev, {}, dev.log, {}).tick()
+        self.assertEqual([tuple(s[:2]) for s in dev.sent], [(124, 624)])
+
+    def test_never_starts_on_another_screen(self):
+        self.write("claim", {"tap": "main/open"}, when="shop/title")
+        for optional, taps in ((False, 0), (True, 1)):
+            dev = FakeDevice(self.main, self.empty)
+            path = self.write("flow", {"run": "claim", "timeout": 0, "optional": optional},
+                              {"tap": "main/open"}, when="main/open")
+            macros.Macro(path, dev, {}, dev.log, {}).tick()
+            self.assertEqual(len(dev.sent), taps, optional)
+
+    def test_not_needed(self):
+        self.write("claim", {"tap": "main/open"}, when="main/open", unless="main/open")
+        dev = FakeDevice(self.main, self.empty)
+        self.flow(dev, {"run": "claim"}, {"tap": "main/open"}).tick()
+        self.assertEqual(len(dev.sent), 1)
+
+    def test_keeps_its_limit_and_what_is_never_tapped(self):
+        self.write("many", {"tap": "main/open", "repeat": 9}, when="main/open", max_taps=2)
+        dev = FakeDevice(self.main)
+        self.flow(dev, {"run": "many"}).tick()
+        self.assertEqual(len(dev.sent), 2)
+        self.assertIn("limit of 2", dev.lines[-1])
+        self.image("never/open", self.other)
+        dev = FakeDevice(self.main)
+        self.flow(dev).tick()
+        self.assertEqual(dev.sent, [])
+
+    def test_mistakes(self):
+        dev = FakeDevice(self.main)
+        self.write("a", {"run": "b"}, when="main/open")
+        self.write("b", {"run": "a"}, when="main/open")
+        self.write("ores", collect={"area": [0, 0, 1, 1], "still": "main/open"}, when="main/open")
+        for step, why in (({"run": "a"}, "never end"), ({"run": "flow"}, "never end"), ({"run": "gone"}, "no macro called"),
+                          ({"run": "ores"}, "no steps"), ({"run": "../x"}, "no macro called"),
+                          ({"run": "open_shop", "tap": "main/open"}, "needs one of")):
+            with self.assertRaisesRegex(config.ConfigError, why):
+                self.flow(dev, step)
+
+    def test_try_it_tells_about_both(self):
+        class Phone(trial.Filmed, FakeDevice):
+            def game_in_front(self):
+                return True
+        for screens, end in (((self.main, self.shop, self.empty), "done"), ((self.main, self.main), "failed")):
+            dev, events = Phone(*screens), []
+            flow = self.flow(dev, kind=trial.FollowedMacro)
+            flow.follow(lambda ok, text, img, **marks: events.append((flow.at, ok, text)))
+            self.assertEqual(flow.run(), end)
+            self.assertIn((0, True, "open_shop: Tapped Main screen › open, 100% alike"), events)
+            self.assertEqual(sum(ok is False for _, ok, _ in events), int(end == "failed"))
+        self.assertEqual(flow.all_taps, 1)
+
+    def test_try_it_asks_before_every_tap(self):
+        class Phone(trial.Filmed, FakeDevice):
+            def game_in_front(self):
+                return True
+        dev, asked = Phone(self.main, self.shop, self.empty), []
+        flow = self.flow(dev, kind=trial.FollowedMacro)
+        flow.follow(lambda *_, **__: None, lambda text, img, **marks: asked.append((text, len(dev.sent))))
+        flow.run()
+        self.assertEqual(asked, [("open_shop: Tap Main screen › open?", 0), ("Tap Shop › claim?", 1)])
+
+    def test_on_a_recording(self):
+        dev = FakeDevice(self.main)
+        results = rehearse.rehearse(self.flow(dev), [self.main, self.shop, self.empty])
+        self.assertEqual([(r["step"], r["ok"]) for r in results], [(None, True), (0, True), (1, True)])
+        self.assertIn("open_shop to its end", results[1]["text"])
+        results = rehearse.rehearse(self.flow(dev), [self.main, self.main])
+        self.assertFalse(results[-1]["ok"])
+        self.assertEqual(dev.sent, [])
+
+    def test_in_the_window(self):
+        app = studio.Studio()
+        app.save_macro("open_shop", {"when": "main/open", "steps": [{"tap": "main/open"}]})
+        app.save_macro("flow", {"when": "main/open", "steps": [{"run": "open_shop"}, {"wait": 1}]})
+        with self.assertRaisesRegex(config.ConfigError, "flow runs open_shop"):
+            app.delete_macro("open_shop")
+        with self.assertRaisesRegex(config.ConfigError, "never end"):
+            app.save_macro("open_shop", {"when": "main/open", "steps": [{"run": "flow"}]}, "open_shop")
+        with self.assertRaisesRegex(config.ConfigError, "never end"):
+            app.save_macro("shop2", {"when": "main/open", "steps": [{"run": "flow"}]}, "open_shop")
+        app.save_macro("to_shop", {"when": "main/open", "steps": [{"tap": "main/open"}]}, "open_shop")
+        self.assertEqual(config.read_json(macros.FOLDER / "flow.json")["steps"], [{"run": "to_shop"}, {"wait": 1}])
+        self.assertEqual({i["name"] for i in app.state()["items"]}, {"flow", "to_shop"})
+
+
+class LabelTest(FolderTest):
+    def setUp(self):
+        super().setUp()
+        self.app = studio.Studio()
+        for name in ("a", "b"):
+            self.app.save_macro(name, {"when": "shop/title", "steps": [{"tap": "shop/claim"}]})
+
+    def label(self, name):
+        return config.read_json(macros.FOLDER / f"{name}.json").get("label")
+
+    def test_label(self):
+        self.app.set_label("a", "  My   shop ")
+        self.app.set_label("b", "my SHOP")  # goes with the one there is
+        self.assertEqual((self.label("a"), self.label("b")), ("My shop", "My shop"))
+        self.app.set_label("a", "MY SHOP")
+        self.app.set_label("b", "")
+        self.assertIsNone(self.label("b"))
+        self.app.set_label("a", "Shop")  # its own spelling can change
+        self.assertEqual(self.label("a"), "Shop")
+        self.assertEqual({i["name"]: i["data"].get("label") for i in self.app.state()["items"]}, {"a": "Shop", "b": None})
+        with self.assertRaises(config.ConfigError):
+            self.app.set_label("a", "x" * 31)
+
+    def test_saved_with_the_macro(self):
+        data = {"when": "shop/title", "steps": [{"tap": "shop/claim"}]}
+        self.app.set_label("a", "Shop")
+        self.app.save_macro("c", {**data, "label": "shop"}, "b")
+        self.assertEqual(self.label("c"), "Shop")
+        self.app.save_macro("c", {**data, "label": " "}, "c")
+        self.assertIsNone(self.label("c"))
+
+    def test_closed(self):
+        self.app.fold_label("Shop", True)
+        self.app.fold_label("", True)
+        self.app.fold_label("Shop", False)
+        self.app.fold_sections(["shop"], True)
+        state = self.app.state()
+        self.assertEqual((state["closed_labels"], state["closed"]), ([""], ["shop"]))
 
 
 class TrialTest(FolderTest):
@@ -433,6 +599,126 @@ class ShapeTest(FolderTest):
         self.image("shop/claim", self.button, area=[0, 0.5, 1, 1])  # not for use everywhere
         self.assertEqual(self.app.inspect(0, at)["same"], "shop/claim")
         self.assertIsNone(self.app.inspect(0, at, anywhere=True)["same"])
+
+
+class FileTest(FolderTest):
+    """Pictures from files, such as a wiki has, whose size in the game nobody knows."""
+
+    def setUp(self):
+        super().setUp()
+        self.app = studio.Studio()
+        self.small = np.zeros((40, 40, 4), np.uint8)  # a 32 pixel icon with empty space around it
+        self.small[4:36, 4:36, :3] = np.random.default_rng(3).integers(0, 255, (8, 8, 3)).repeat(4, 0).repeat(4, 1)
+        yy, xx = np.mgrid[:32, :32]
+        self.small[4:36, 4:36, 3] = np.where((yy - 15.5) ** 2 + (xx - 15.5) ** 2 < 256, 255, 0)
+
+    @staticmethod
+    def data(img):
+        return "data:image/png;base64," + base64.b64encode(cv2.imencode(".png", img)[1]).decode()
+
+    def in_game(self, side, how=cv2.INTER_LINEAR):
+        """A screen with the icon drawn on it, side pixels wide, on busy ground."""
+        img = screen((self.title, 200, 20))
+        ground = np.random.default_rng(1).integers(60, 120, (side, side, 3), np.uint8)
+        big = cv2.resize(self.small[4:36, 4:36], (side, side), interpolation=how)
+        img[500:500 + side, 210:210 + side] = np.where(big[:, :, 3:] > 127, big[:, :, :3], ground)
+        return img
+
+    def look_at(self, img):
+        dev = FakeDevice(img)
+        dev.connect, dev.game_in_front = (lambda: None), (lambda: True)
+        with mock.patch.object(studio, "Device", lambda *_: dev):
+            return self.app.find_sizes()
+
+    def test_any_size(self):
+        self.app.add_file("event/bauble", self.data(self.small))
+        for side, how in ((23, cv2.INTER_AREA), (47, cv2.INTER_LINEAR), (90, cv2.INTER_NEAREST)):
+            answer = self.look_at(self.in_game(side, how))
+            self.assertEqual([f["name"] for f in answer["found"]], ["event/bauble"], side)
+            x, y, w, h = answer["found"][0]["box"]
+            self.assertTrue(answer["found"][0]["sure"])
+            self.assertLess(max(abs(x - 210), abs(y - 500), abs(w - side), abs(h - side)), 4)
+
+    def test_small_icons(self):
+        """The counters at the top of an event are only 3% of the screen wide."""
+        self.app.add_file("event/coin", self.data(self.small))
+        side = round(min(self.in_game(40).shape[:2]) * 0.03)
+        answer = self.look_at(self.in_game(side, cv2.INTER_AREA))
+        self.assertEqual([f["name"] for f in answer["found"]], ["event/coin"])
+        x, y, w, h = answer["found"][0]["box"]
+        self.assertLess(max(abs(x - 210), abs(y - 500), abs(w - side), abs(h - side)), 3)
+
+    def test_becomes_a_normal_picture(self):
+        self.app.add_file("event/bauble", self.data(self.small))
+        img, (template,) = self.in_game(60), vision.load("event/bauble")
+        self.assertEqual((template.img.shape[:2], template.ready), ((32, 32), False))
+        found = self.look_at(img)["found"][0]
+        self.assertEqual(vision.find(img, template), [])  # only once the user said yes
+        self.app.save_picture(found["name"], 0, found["box"], True, True, found["mask"])
+        (template,) = vision.load("event/bauble")
+        self.assertTrue(template.ready)
+        self.assertIsNotNone(template.mask)
+        self.assertEqual([(h.x, h.y) for h in vision.find(img, template)],
+                         [(found["box"][0] + found["box"][2] // 2, found["box"][1] + found["box"][3] // 2)])
+        self.assertEqual(self.look_at(img)["looked"], 0)
+
+    def test_size_from_another_picture(self):
+        """For rare things: the other one was picked while it was turned, and is on a bigger screen now."""
+        side = 60
+        other = np.zeros((90, 90, 4), np.uint8)
+        other[15:75, 15:75, :3] = np.random.default_rng(8).integers(0, 255, (side, side, 3))
+        other[15:75, 15:75, 3] = 255
+        other = cv2.warpAffine(other, cv2.getRotationMatrix2D((44.5, 44.5), 45, 1), (90, 90), flags=cv2.INTER_NEAREST)
+        self.image("event/normal", other)
+        config.write_json(vision.TEMPLATES / "event/normal.json", {"screen": [500, 900]})
+        self.small[4:36, 4:36, 3] = 255
+        self.app.add_file("event/rare", self.data(self.small))
+        factor = self.app.guess_size("event/rare", "event/normal")["factor"]
+        self.assertAlmostEqual(factor, side / 32, delta=0.08)
+        self.app.use_size("event/rare", "event/normal", factor)
+        (rare,) = vision.load("event/rare")
+        self.assertTrue(rare.ready and rare.borrowed)
+        for size in (57, 60, 63):  # a loose box makes it a bit wrong
+            hits = vision.find(self.in_game(size), rare)
+            self.assertEqual(len(hits), 1, size)
+            self.assertLess(abs(hits[0].x - 210 - size / 2) + abs(hits[0].y - 500 - size / 2), 6)
+        big = cv2.resize(self.in_game(60), None, fx=1.5, fy=1.5)
+        self.assertEqual(len(vision.find(big, rare)), 1)
+        self.assertEqual(vision.find(self.shop, rare), [])
+        for name, like in (("event/rare", "event/rare"), ("event/normal", "event/rare")):
+            with self.assertRaises(config.ConfigError):
+                self.app.guess_size(name, like)
+
+    def test_borrowed_size_falling_is_stricter(self):
+        self.app.add_file("event/ball", self.data(self.small))
+        (ball,) = vision.load("event/ball")
+        ball.info = {"screen": [500, 900], "size": "borrowed"}
+        finder = collect.Spinning([ball])
+        finder._prepare(900, 500)
+        self.assertEqual({least for *_, least in finder.patches}, {collect.BORROWED})
+
+    def test_not_on_the_screen(self):
+        self.app.add_file("event/bauble", self.data(self.small))
+        self.assertEqual(self.look_at(self.shop)["found"], [])
+
+    def test_never_taps_before_it_is_ready(self):
+        self.app.add_file("shop/new", self.data(self.small))
+        dev = FakeDevice(self.in_game(32))
+        path = macros.FOLDER / "test.json"
+        path.write_text(json.dumps({"enabled": True, "steps": [{"tap": "shop/new"}]}))
+        macros.Macro(path, dev, {}, dev.log, {}).tick()
+        self.assertEqual(dev.sent, [])
+        self.assertIn("not ready", dev.lines[0])
+
+    def test_refuses(self):
+        plain, huge = np.full((40, 40, 4), 255, np.uint8), np.zeros((900, 900, 3), np.uint8)
+        good = self.data(self.small)
+        for name, data in (("a/b", "nonsense!"), ("a/b", ""), ("a/b", self.data(plain)), ("a/b", self.data(huge)),
+                           ("a/b", self.data(np.zeros((40, 40, 4), np.uint8))), ("never/b", good),
+                           ("../b", good), ("shop/claim", good)):
+            with self.assertRaises(config.ConfigError):
+                self.app.add_file(name, data)
+        self.assertFalse((vision.TEMPLATES / "a").exists())
 
 
 class ArrangeTest(FolderTest):

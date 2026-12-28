@@ -1,6 +1,7 @@
 // All pictures: what they are for, how well they work, and changing them.
 import { add, api, app, attempt, button, confirm, dialog, h, picture, section, source, title, toast, uses } from './ui.js';
 import { keep, sectionPicker, tidy } from './choose.js';
+import { addFiles, borrowed, findSizes, sameSize, unready } from './files.js';
 import { Phone } from './phone.js';
 
 let look = null; // the last answer to "what is on the screen now": {id, found}
@@ -9,6 +10,7 @@ const usable = (p) => p.name.startsWith('never/') || uses(p.name).length > 0;
 
 function about(p) {
   if (p.error) return h('span.small.error', null, 'Cannot be used');
+  if (unready(p)) return h('span.small.error', null, 'Not ready yet');
   const seen = look?.id === app.pulse.shots.id && look.found.find((f) => f.name === p.name);
   if (seen) {
     return seen.boxes.length ? h('span.small', { style: 'color: var(--good)' }, `On the screen, ${Math.round(seen.score * 100)}% alike`)
@@ -88,7 +90,15 @@ function details(name) {
       p.info.area && h('label.check', null, h('input', { type: 'checkbox', onchange: (e) => set({ area: e.target.checked ? null : p.info.area }) }), 'It can be anywhere on the screen, not only near where it was picked'),
       never && h('label.check', null, h('input', { type: 'checkbox', checked: p.info.blocks === 'screen',
         onchange: (e) => set({ blocks: e.target.checked ? 'screen' : null }) }), 'Tap nothing at all while this is showing'),
-      !p.info.screen && h('p.small.soft', null, 'This is an old picture that does not know its screen size. Replace it if it is not found on your device.'),
+      unready(p) && h('p.error', null, 'This came from a file. The bot does not know yet how big it is in your game, so it does not see it. Close this, open the screen in the game where it shows, and press Find their size. Is it rare? Then take the size from something you have already.'),
+      borrowed(p) && h('p.soft', null, 'This came from a file, and its size from another picture. Once you see it in the game, replace it with the real one.'),
+      !p.info.screen && !unready(p) && h('p.small.soft', null, 'This is an old picture that does not know its screen size. Replace it if it is not found on your device.'),
+      (unready(p) || borrowed(p)) && h('div.row', null, button('Same size as...', async (e) => {
+        const now = dirty() ? await store(e.currentTarget) : name;
+        if (!now) return;
+        close();
+        if (await sameSize(now)) toast(`${title(now)} is ready to use`);
+      }, unready(p) ? 'main' : '')),
       h('div.row.foot', null, button('Replace the picture', async (e) => {
         const now = dirty() ? await store(e.currentTarget) : name;
         if (!now) return;
@@ -159,9 +169,18 @@ export function pictures(page, options) {
   let text = '';
   let only = 'all';
   const groups = h('div');
+  const unfinished = h('div');
 
   const draw = () => {
     if (dragged) { waiting = draw; return; } // a new page would end the drag
+    const count = app.state.pictures.filter(unready).length;
+    if (Number(unfinished.dataset.count ?? 0) !== count) { // keeps the button while it is busy
+      unfinished.dataset.count = count;
+      unfinished.replaceChildren(...(count ? [h('div.card.row.wrap', null, h('div.grow', { style: 'min-width: 280px' },
+        h('h3', null, `${count} ${count === 1 ? 'picture is' : 'pictures are'} not ready yet`),
+        h('p.soft.small', null, 'The bot must find out how big they are in your game. Open the screen in the game where they show, then press this. Do it again on other screens for the rest. Is one too rare to wait for? Click it below, then Same size as.')),
+      button('Find their size', (e) => findSizes(e.currentTarget), 'main'))] : []));
+    }
     const shown = app.state.pictures.filter((p) => p.name.replaceAll('_', ' ').includes(text)
       && (only === 'all' || (only === 'unused' && !usable(p))
         || (only === 'seen' && look?.found.some((f) => f.name === p.name && f.boxes.length))));
@@ -232,12 +251,12 @@ export function pictures(page, options) {
   add(page, h('div.pictures.stack', { style: 'gap: 20px' },
     h('div.row.wrap', null, h('div.grow', { style: 'min-width: 300px' }, h('h1', null, 'Pictures'),
       h('p.soft', null, 'The bot recognises things in the game by these. It only taps what looks like one of them.')),
-    lookButton, button('+ Add icons', () => app.go('icons'), 'main'), button('+ Never tap this', async () => {
+    lookButton, button('+ Add icons', () => app.go('icons'), 'main'), button('+ From files', addFiles, '', { title: 'Icons you have as an image, for example from the wiki' }), button('+ Never tap this', async () => {
       if (await capture('Click something it must never tap', { group: 'never', base: 'no_go', many: true, anywhere: true })) toast('It will never tap that');
     })),
     h('div.row.wrap', null, filter, foldAll, h('span.soft.small.grow', null, 'Drag pictures and sections to put them in order.'), h('input', { type: 'search', placeholder: 'Search pictures', 'aria-label': 'Search pictures',
       oninput: (e) => { text = e.target.value.toLowerCase().replaceAll('_', ' '); draw(); } })),
-    groups));
+    unfinished, groups));
   if (options.look) lookButton.click();
   return { changed: draw, pulse: (old) => watching.forEach((phone) => phone.pulse(old)) };
 }

@@ -18,11 +18,19 @@ def result(step, ok, text, shot=None, **marks):
 
 
 def rehearse(macro, shots):
-    """One result per step, up to the first one that would stop the macro."""
+    """One result per step, up to the first one that would stop the macro.
+
+    ends: it stops there without a problem, as there is nothing to do.
+    """
     at = next((i for i in range(len(shots)) if macro.right_screen(shots[i])), None)
     if at is None:
         return [result(None, False, "It would not start: its screen is in none of the pictures")]
-    results = [result(None, True, f"Starts at picture {at + 1}", at)]
+    return [result(None, True, f"Starts at picture {at + 1}", at), *_steps(macro, shots, at)[1]]
+
+
+def _steps(macro, shots, at):
+    """Where it is after all its steps, and one result per step."""
+    results = []
     usual_log, macro.log = macro.log, lambda _text: None  # it would repeat itself per picture
     try:
         for number, step in enumerate(macro.steps):
@@ -31,6 +39,8 @@ def rehearse(macro, shots):
                 at, outcome = _tap(macro, step, shots, at, following)
             elif "swipe" in step:
                 at, outcome = _swipe(macro, step, shots, at)
+            elif "run" in step:
+                at, outcome = _run(macro, step, shots, at)
             else:
                 at, outcome = _wait(macro, step, shots, at)
             outcome["step"] = number
@@ -39,7 +49,33 @@ def rehearse(macro, shots):
                 break
     finally:
         macro.log = usual_log
-    return results
+    return at, results
+
+
+def _run(macro, step, shots, start):
+    other = macro.called[step["run"]]
+    if not macro.applies(step, shots[start]):
+        return start, result(None, True, "Skipped, not needed here", start)
+    at = None
+    for index in range(start, len(shots)):
+        if other.right_screen(shots[index]):
+            at = index
+            break
+        if other.unless and other.sees(shots[index], other.unless):
+            return index, result(None, True, f"Goes on without {other.name}, it is not needed", index)
+    if at is None:
+        return start, result(None, bool(step.get("optional")),
+                             f"{other.name} cannot start in any later picture", ends=True)
+    end, inside = _steps(other, shots, at)
+    last = inside[-1]
+    marks = {k: v for k, v in last.items() if k in ("good", "bad", "point", "arrow")}
+    shown = end if last["shot"] is None else last["shot"]
+    place = f"step {len(inside)} of {other.name}: {last['text']}"
+    if last["ok"]:
+        return end, result(None, True, f"Runs {other.name} to its end, picture {end + 1}", shown, **marks)
+    if last.get("ends"):  # nothing to do there is no problem, as in macros.py
+        return end, result(None, True, f"Ends early at {place}. Then it goes on", shown, **marks)
+    return end, result(None, False, f"Stops at {place}", shown, **marks)
 
 
 def _later(macro, shots, start, wanted, visible=True):
@@ -99,7 +135,7 @@ def _tap(macro, step, shots, start, following=None):
             if hits:
                 why = (f"{len(hits)} places look like it, so it will not guess" if len(hits) > 1
                        else "It looks more like something it must not tap")
-                problem = problem or result(None, False, why, index, bad=boxes(hits))
+                problem = problem or result(None, False, why, index, bad=boxes(hits), ends=True)
             continue
         x, y = macro.point(hit, step)
         blocker = macro.forbidden(macro.no_go(img), x, y, hit.w, hit.h)
@@ -125,7 +161,7 @@ def _tap(macro, step, shots, start, following=None):
         return start, {**problem, "ok": optional}
     if optional or not applied:
         return start, result(None, True, "Skipped, not there")
-    return start, result(None, False, "Not found in any later picture")
+    return start, result(None, False, "Not found in any later picture", ends=True)
 
 
 def preview(collector, times, shots):

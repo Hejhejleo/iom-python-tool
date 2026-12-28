@@ -71,6 +71,20 @@ class Followed:
             self.said = str(text).removeprefix(f"{self.name}: ")
             usual(text)
         self.log = log
+        for other in self.called.values():  # the macros it runs tell about themselves
+            other.follow(self._named(other, note), ask and self._named(other, ask))
+        self.device.told = self._sent
+
+    @staticmethod
+    def _named(other, tell):
+        """Puts the name of the other macro in front of what it says."""
+        if tell is None:
+            return None
+
+        def named(*args, **marks):
+            place = next(i for i, arg in enumerate(args) if isinstance(arg, str) and arg != "ask")
+            return tell(*args[:place], f"{other.name}: {args[place]}", *args[place + 1:], **marks)
+        return named
 
     def nice(self, text):
         """Picture names in a message, as the window shows them."""
@@ -87,6 +101,9 @@ class Followed:
             return ("none of them matches. " + ". ".join(f"{pretty(n)}: {why}" for n, why, _ in each),
                     {"bad": [box for _, _, marks in each for box in marks.get("bad", [])]})
         best = None
+        templates = [t for n in wanted for t in self.templates.get(n, ())]
+        if templates and not any(t.ready for t in templates):
+            return "the bot does not know yet how big it is in your game. See Pictures", {}
         for name in wanted:
             for template in self.templates.get(name, ()):
                 hit = vision.best_score(img, template)
@@ -104,14 +121,14 @@ class Followed:
 
     def run(self):
         """One round. Gives how it ended: done, ended (nothing to tap), or failed."""
-        self.taps = 0
+        self.taps = self.others = 0
         try:
             if not self._starts(self.device.screen()):
                 return "failed"
             if self.collect:
                 return self._collect()
             self._round()
-            if self.taps:
+            if self.all_taps:
                 self.note(True, "This is how the game looked after it", self.device.screen())
             return "done"
         except Done:
@@ -120,22 +137,25 @@ class Followed:
             self._explain(problem)
             return "failed"
 
-    def _starts(self, img):
+    def _starts(self, img, stops=False):
+        """stops: what to call it if it does not start, False for a problem."""
         for wanted, visible in ((self.menu, True), (self.when, True), (self.unless, False)):
             if not wanted or self.sees(img, wanted) == visible:
                 continue
             if visible:
                 why, marks = self.closest(img, wanted)
-                self.note(False, f"It does not start here: {either(wanted)} is not showing, "
+                self.note(stops, f"It does not start here: {either(wanted)} is not showing, "
                           f"{why}", img, **marks)
             else:
-                self.note(False, f"It does not start here, because {either(wanted)} is showing", img)
+                self.note(stops, f"It does not start here, because {either(wanted)} is showing", img)
             return False
         self.note(True, "It is on the right screen, so it starts", img)
         return True
 
     def _explain(self, problem):
         """What stopped it, with what the bot saw at that moment."""
+        if isinstance(problem.__cause__, Failed):
+            return  # in a macro it ran, which has told about it
         img, step = self.device.last, self.doing or {}
         text, marks = self.nice(problem), {}
         wanted = step.get("then_see") or step.get("wait_for")
@@ -188,8 +208,27 @@ class Followed:
                 why = self.said if self.said and "scrolling" in self.said else (
                     f"{either(step['unless'])} did not show up, {self.closest(img, step['unless'])[0]}")
                 self.note(None, self.nice(why), img)
-        elif "tap" not in step and "swipe" not in step:
+        elif not {"tap", "swipe", "run"} & set(step):
             self.note(True, f"Paused {step['wait']} s", None)
+
+    def _ready(self, other, timeout):
+        ready = super()._ready(other, timeout)
+        other._starts(self.device.last, None)
+        return ready
+
+    def _run(self, step):
+        self.device.told = self.called[step["run"]]._sent
+        try:
+            super()._run(step)
+        finally:
+            self.device.told = self._sent
+
+    def play(self):
+        try:
+            super().play()
+        except Failed as problem:
+            self._explain(problem)
+            raise
 
     def target(self, img, step):
         self.aim = super().target(img, step)
@@ -293,7 +332,7 @@ class Trial:
     def look(self):
         with self.lock:
             return {"name": self.name, "state": self.state, "version": self.version,
-                    "taps": self.macro.taps, "events": list(self.events)}
+                    "taps": self.macro.all_taps, "events": list(self.events)}
 
     def note(self, ok, text, img, **marks):
         shot = None
@@ -342,5 +381,5 @@ class Trial:
         except Exception as error:
             self.note(False, str(error), None)
             end = "failed"
-        self.log(f"tried {self.name}: {end}, {self.macro.taps} taps and scrolls")
+        self.log(f"tried {self.name}: {end}, {self.macro.all_taps} taps and scrolls")
         self._become(end)

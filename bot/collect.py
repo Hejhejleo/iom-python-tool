@@ -19,6 +19,7 @@ from .macros import Macro, check_keys, names
 KEYS = {"area", "still", "falling", "still_threshold", "falling_threshold", "fall_speed",
         "taps_per_look"}
 SMALL = 34          # falling things are shrunk to about this many pixels, for speed
+BORROWED = 0.65     # images whose size is not exact must look at least this much alike
 FALL_SPEED = (70, 230)  # pixels per second on a screen 900 wide
 
 
@@ -34,9 +35,10 @@ class Spinning:
 
     def _prepare(self, height, width):
         self.size, self.patches = (height, width), []
-        pictures = [(p, t.mask_like(p)) for t in self.templates for p in [t.scaled(width, height)]]
-        self.shrink = min(1, SMALL / max(max(p.shape[:2]) for p, _ in pictures))
-        for picture, mask in pictures:
+        pictures = [(p, t.mask_like(p), BORROWED if t.borrowed else 0)
+                    for t in self.templates for p in [t.scaled(width, height)]]
+        self.shrink = min(1, SMALL / max(max(p.shape[:2]) for p, _, _ in pictures))
+        for picture, mask, least in pictures:
             small = cv2.resize(picture, None, fx=self.shrink, fy=self.shrink,
                                interpolation=cv2.INTER_AREA)
             mask = mask if mask is None else vision.fit(mask, small)
@@ -51,7 +53,7 @@ class Spinning:
                     shape = shape[cut:h - cut, cut:w - cut]
                     if not shape.any():
                         continue
-                self.patches.append((turned[cut:h - cut, cut:w - cut], shape))
+                self.patches.append((turned[cut:h - cut, cut:w - cut], shape, least))
 
     @staticmethod
     def _four_sided(img):
@@ -72,14 +74,14 @@ class Spinning:
         small = cv2.resize(img[top:bottom, left:right], None, fx=self.shrink, fy=self.shrink,
                            interpolation=cv2.INTER_AREA)
         hits = []
-        for patch, shape in self.patches:
+        for patch, shape, least in self.patches:
             h, w = patch.shape[:2]
             if small.shape[0] < h or small.shape[1] < w:
                 continue
             result = vision.match(small, patch, shape)
             for _ in range(vision.MAX_HITS):
                 _, score, _, (x, y) = cv2.minMaxLoc(result)
-                if score < threshold:
+                if score < max(threshold, least):
                     break
                 hits.append((score, x + w / 2, y + h / 2))
                 result[max(0, y - h // 2):y + h // 2 + 1,
@@ -106,7 +108,7 @@ class Collector(Macro):
         if not (self.still or falling):
             raise ConfigError(f"{self.name}: nothing to collect yet")
         self._load(self.name, self.when + self.unless + self.menu + self.still + falling)
-        self.spinning = Spinning([t for n in falling for t in self.templates[n]])
+        self.spinning = Spinning([t for n in falling for t in self.templates[n] if t.ready])
         self.start()
 
     def start(self):

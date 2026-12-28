@@ -110,6 +110,10 @@ button.pic:hover { border-color: var(--accent); }
 .part.drop-before { box-shadow: inset 0 3px var(--accent-fill); } .part.drop-after { box-shadow: inset 0 -3px var(--accent-fill); }
 .tile.drop-before { box-shadow: -8px 0 0 -4px var(--accent-fill); } .tile.drop-after { box-shadow: 8px 0 0 -4px var(--accent-fill); }
 
+.pixels { image-rendering: pixelated; min-height: 60px; }
+.drop-zone { border-style: dashed; text-align: center; } .drop-zone.on { border-color: var(--accent-fill); }
+.pairs { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .tile.pickable { cursor: default; }
 .tile.pickable.on { border-color: var(--accent-fill); box-shadow: 0 0 0 1px var(--accent-fill); }
 .tile.pickable .frame { cursor: pointer; }
@@ -195,3 +199,5 @@ dialog::backdrop { background: #0008; }
 .progress { display: flex; gap: 6px; }
 .progress span { height: 5px; flex: 1; border-radius: 3px; background: var(--raised); }
 .progress span.on { background: var(--accent-fill); }
+.true-size { text-align: center; } .true-size .frame { height: 200px; } .true-size .frame img { max-width: none; max-height: none; min-height: 0; }
+.head:has(.buttons) { flex-wrap: wrap; } .head:has(.buttons) > .grow { min-width: 150px; } .head .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; justify-content: flex-end; }

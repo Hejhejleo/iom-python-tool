@@ -43,7 +43,9 @@ def save(img, box, name, anywhere=False, mask=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     side = path.with_suffix(".json")
     old = config.read_json(side) if side.exists() else {}
-    kept = {k: v for k, v in old.items() if k not in ("screen", "area")}
+    kept = {k: v for k, v in old.items() if k not in ("screen", "area", "size")}
+    if "size" in old:
+        kept.pop("offset", None)  # it was in pixels of the file
     if "offset" in kept and "screen" in old:
         scale = min(info["screen"][0] / old["screen"][0], info["screen"][1] / old["screen"][1])
         kept["offset"] = [round(v * scale) for v in kept["offset"]]
@@ -51,9 +53,29 @@ def save(img, box, name, anywhere=False, mask=None):
     config.write_json(side, {**info, **kept})
 
 
+def save_file(data, name):
+    """Save an image file, such as one from a wiki. sizer.py has to find its size in the game first."""
+    img = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED) if data else None
+    if img is None or img.ndim != 3 or img.dtype != np.uint8:
+        raise config.ConfigError("This is not a picture the bot can read")
+    if max(img.shape[:2]) > 600:
+        raise config.ConfigError("Too big for an icon. Use a picture of one thing, not a whole screen")
+    if img.shape[2] == 4:  # leave out the empty space around it
+        x, y, w, h = cv2.boundingRect((img[:, :, 3] > 127).astype(np.uint8))
+        img = img[y:y + h, x:x + w]
+    if min(img.shape[:2]) < 8 or vision.too_plain(*vision.split(img)):
+        raise config.ConfigError("Too small or too plain to recognise")
+    path = vision.TEMPLATES / f"{name}.png"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imencode(".png", img)[1].tofile(str(path))
+    config.write_json(path.with_suffix(".json"), {"size": "unknown"})
+
+
 def look(img, log=print):
     """How well every picture matches this screen: (template, hits, best score or None)."""
     for template in vision.load_all(log):
+        if not template.ready:
+            continue
         hits = vision.find(img, template)
         best = hits[0] if hits else vision.best_score(img, template)
         yield template, hits, best and float(best.score)

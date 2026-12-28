@@ -134,6 +134,10 @@ export function sentence(step) {
     const way = Math.abs(x2 - x1) > Math.abs(y2 - y1) ? (x2 > x1 ? 'left' : 'right') : (y2 > y1 ? 'up' : 'down');
     say.push(`Scroll ${way}`);
     if (step.unless) say.push(' until ', either(step.unless), ' is showing');
+  } else if (step.run) {
+    say.push('Run ', h('b', null, step.run));
+    if (!app.state.items.some((i) => i.name === step.run)) say.push(h('span.pic.missing', null, 'is missing'));
+    if (step.optional) say.push(', if it can start');
   } else say.push(`Pause ${step.wait} seconds`);
   return h('span', null, say);
 }

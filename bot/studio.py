@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import connection, capture, config, finder, macros, pointer, vision
+from . import connection, capture, config, finder, macros, pointer, sizer, vision
 from .collect import Collector
 from .config import ConfigError
 from .device import Device
@@ -54,6 +54,13 @@ def read_mask(text):
     if img is None or img.ndim != 3 or img.shape[2] != 4:
         raise ConfigError("That shape cannot be read. Cut it out again")
     return np.where(img[:, :, 3] > 127, 255, 0).astype(np.uint8)
+
+
+def write_mask(shape):
+    """A shape for the page, the other way around from read_mask."""
+    h, w = shape.shape
+    png = cv2.imencode(".png", np.dstack([np.full((h, w, 3), 255, np.uint8), shape]))[1]
+    return "data:image/png;base64," + base64.b64encode(png).decode()
 
 
 def walk(value, change):
@@ -122,7 +129,7 @@ class Studio:
             items.append({"name": name, "kind": "broken", "error": error, "enabled": False,
                           "data": None, "parent": None})
         return {"items": items, "pictures": self._pictures(), "closed": self._order()["closed"],
-                "guides": self._guides(),
+                "closed_labels": self._order()["labels"], "guides": self._guides(),
                 "checks": {name: (f.__doc__ or "").strip() for name, f in DETECTORS.items()}}
 
     def _guides(self):
@@ -140,14 +147,16 @@ class Studio:
         """How the user arranged the pictures, from templates/order.json. It is only for show.
 
         sections: names in order. closed: the folded ones. pictures: {section: names in order}.
+        labels: the folded labels of the macros, "" for those without one.
         """
         path = vision.TEMPLATES / "order.json"
         try:
             data = config.read_json(path) if path.exists() else {}
             return {"sections": list(data.get("sections", [])), "closed": list(data.get("closed", [])),
+                    "labels": list(data.get("labels", [])),
                     "pictures": {k: list(v) for k, v in data.get("pictures", {}).items()}}
         except (ConfigError, AttributeError, TypeError, ValueError):  # no reason to stop for this
-            return {"sections": [], "closed": [], "pictures": {}}
+            return {"sections": [], "closed": [], "labels": [], "pictures": {}}
 
     def _save_order(self, order):
         config.write_json(vision.TEMPLATES / "order.json", order)
@@ -393,9 +402,7 @@ class Studio:
         x, y, w, h = (int(n) for n in box)
         if x < 0 or y < 0 or w < 8 or h < 8 or x + w > img.shape[1] or y + h > img.shape[0]:
             raise ConfigError("That box is too small, or not on the screenshot")
-        shape = pointer.outline(img, (x, y, w, h))
-        png = cv2.imencode(".png", np.dstack([np.full((h, w, 3), 255, np.uint8), shape]))[1]
-        return {"mask": "data:image/png;base64," + base64.b64encode(png).decode()}
+        return {"mask": write_mask(pointer.outline(img, (x, y, w, h)))}
 
     def _twin(self, img, box, anywhere):
         """A picture there is already that shows the same thing, and works in this place."""
@@ -431,6 +438,64 @@ class Studio:
             capture.save(self._shot(shot), [int(n) for n in box], name,
                          anywhere or name.startswith("never/"), read_mask(mask))
             self.changed()
+
+    def add_file(self, name, data):
+        """Save an image file as a picture. data: a data address. Its size is found out later."""
+        path = picture_path(name)
+        if name.startswith("never/"):  # it would not protect anything until its size is known
+            raise ConfigError("Never-tap pictures have to come from your own screen")
+        try:
+            data = base64.b64decode(str(data).split(",")[-1], validate=True)
+        except binascii.Error:
+            data = b""
+        with self.lock:
+            if path.exists():
+                raise ConfigError(f"There already is a picture called {name}")
+            capture.save_file(data, name)
+            self.changed()
+
+    def find_sizes(self):
+        """Look for the pictures from files on the screen. Saves nothing, the user says what is right."""
+        result = self.snap()
+        with self.lock:
+            img, number = self.shots[0], self.shots_id
+            waiting = [t for t in vision.load_all(self.log) if not t.ready]
+        looked = sizer.find_all(img, waiting)
+        found = [{"name": name, "box": [int(n) for n in f.box], "score": round(f.score, 2), "sure": f.sure,
+                  "mask": None if f.mask is None else write_mask(f.mask)}
+                 for name, f in sorted(looked.items(), key=lambda one: -(one[1].score if one[1] else 0)) if f]
+        return {**result, "id": number, "found": found, "left": len(waiting) - len(looked),
+                "looked": len(looked)}
+
+    def guess_size(self, name, like):
+        """How much bigger than its file the game draws a picture, if it is as big there as another one."""
+        (own, _), other = self._from_file(name), vision.Template(picture_path(like))
+        if name == like or not other.ready or "screen" not in other.info:
+            raise ConfigError("Choose a picture that came from your own screen")
+        # By area, as one of them may be turned, like a snowflake that fell when it was picked.
+        return {"factor": round(float(other.area() / own.area()) ** 0.5, 3)}
+
+    def use_size(self, name, like, factor):
+        """Make a picture from a file ready, without having seen it in the game."""
+        self.guess_size(name, like)  # refuses the same things
+        factor = float(factor)
+        if not 0.2 <= factor <= 20:
+            raise ConfigError("That size is not possible")
+        with self.lock:
+            _, side = self._from_file(name)
+            screen = vision.Template(picture_path(like)).info["screen"]
+            # As if the file was cut from a smaller screen: then all the scaling works by itself.
+            config.write_json(side, {**config.read_json(side), "size": "borrowed",
+                                     "screen": [round(n / factor, 2) for n in screen]})
+            self.changed()
+
+    @staticmethod
+    def _from_file(name):
+        path = picture_path(name)
+        template = vision.Template(path)
+        if "size" not in template.info:
+            raise ConfigError("This picture is from your own screen, so its size is right already")
+        return template, path.with_suffix(".json")
 
     def set_picture(self, name, values):
         """Change how a picture is recognised. None takes a setting away."""
@@ -519,6 +584,32 @@ class Studio:
             rest = [n for n in order["closed"] if n not in names]
             self._save_order({**order, "closed": rest + (list(names) if closed else [])})
 
+    def fold_label(self, label, closed):
+        """Closes or opens the macros with this label on the first page."""
+        with self.lock:
+            order = self._order()
+            rest = [n for n in order["labels"] if n != label]
+            self._save_order({**order, "labels": rest + ([label] if closed else [])})
+
+    def set_label(self, name, label):
+        """Puts a macro with others of the same label, on the first page. An empty one takes it off."""
+        path = macro_path(name)
+        with self.lock:
+            data = config.read_json(path)
+            config.write_json(path, self._labelled(name, {**data, "label": label}))
+            self.revision += 1  # only for show, so a run that is going on is not out of date
+
+    def _labelled(self, name, data):
+        """data with a tidy label. Spelled as others have it, so "shop" goes with "Shop"."""
+        label = " ".join(str(data.get("label") or "").split())
+        data = {k: v for k, v in data.items() if k != "label"}
+        if len(label) > 30:
+            raise ConfigError("Use a shorter label, up to 30 letters")
+        if label:
+            there = [str(d.get("label")) for path, d in self._files() if path.stem != name and d.get("label")]
+            data["label"] = next((t for t in there if t.lower() == label.lower()), label)
+        return data
+
     def delete_picture(self, name):
         path = picture_path(name)
         with self.lock:
@@ -554,13 +645,14 @@ class Studio:
 
     # Macros and collectors
 
-    def _build(self, name, data):
+    def _build(self, name, data, old=None):
         """The real thing from unsaved data. Complains if something is wrong."""
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / f"{name}.json"
             config.write_json(path, data)
             kind = Collector if "collect" in data else macros.Macro
-            return kind(path, None, {}, self.log, config.load().get("safety", {}))
+            callers = (old,) if old and old != name else ()  # others may still run it by its old name
+            return kind(path, None, {}, self.log, config.load().get("safety", {}), callers)
 
     @staticmethod
     def _check_screen(data):
@@ -581,7 +673,7 @@ class Studio:
     def save_macro(self, name, data, old=None):
         """old: the name it had when it was opened, None for a new one."""
         path = macro_path(name)
-        data = dict(data)
+        data = self._labelled(old or name, data)
         with self.lock:
             session = Session(lambda _text: None)
             taken = {f.name for f in session.features} | {p.stem for p in
@@ -604,7 +696,10 @@ class Studio:
                 data["max_taps"] = needed
             if old and not data.get("screen"):
                 self._check_children(old)
-            self._build(name, data)
+            for other, theirs in self._files() if old and not data.get("steps") else ():
+                if self._runs(theirs, old):
+                    raise ConfigError(f"{other.stem} runs it as a step, so it needs steps")
+            self._build(name, data, old)
             path.parent.mkdir(exist_ok=True)
             if not old:
                 data["enabled"] = False
@@ -623,13 +718,21 @@ class Studio:
 
     def _follow_rename(self, old, name):
         for path, data in self._files():
-            if data.get("under") == old:
-                config.write_json(path, {**data, "under": name})
+            new = {**data, "under": name} if data.get("under") == old else dict(data)
+            if self._runs(data, old):
+                new["steps"] = [{**s, "run": name} if s.get("run") == old else s for s in data["steps"]]
+            if new != data:
+                config.write_json(path, new)
         local = config.read_json(config.LOCAL) if config.LOCAL.exists() else {}
         features = local.get("features", {})
         if old in features:
             features[name] = features.pop(old)
             config.write_json(config.LOCAL, local)
+
+    @staticmethod
+    def _runs(data, name):
+        """Does this macro run the one called name as a step?"""
+        return any(step.get("run") == name for step in data.get("steps") or [])
 
     def delete_macro(self, name):
         path = macro_path(name)
@@ -638,6 +741,8 @@ class Studio:
                 if data.get("under") == name:
                     raise ConfigError(f"{other.stem} only runs while {name} is on. "
                                       "Change that first")
+                if self._runs(data, name):
+                    raise ConfigError(f"{other.stem} runs {name} as a step. Take that step out first")
             # Forget its switch too, or a new one with this name would start switched on.
             local = config.read_json(config.LOCAL) if config.LOCAL.exists() else {}
             setting = local.get("features", {}).pop(name, None)

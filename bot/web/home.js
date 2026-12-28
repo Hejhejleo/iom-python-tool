@@ -2,6 +2,7 @@
 import { add, api, app, attempt, button, either, h, howOften, list, means, sentence, source, toast } from './ui.js';
 import { guideCards, make } from './guide.js';
 import { connect } from './connect.js';
+import { askLabel, labelOf, labels } from './labels.js';
 
 let logBox = null;
 const open = new Set(); // names of cards that show what they do
@@ -84,16 +85,38 @@ function card(item, child) {
       h('div.grow', null, h('h3', null, item.name), h('p.soft.small', null, summary(item)),
         note && h('p.error.small', null, note)),
       item.data && strip(item),
-      more,
+      h('div.buttons', null, more,
       item.data?.screen && button('+ Add inside', () => make(item.name)),
       item.data && item.data.steps?.length !== 0 && button('Try it', () => app.go('trial', { name: item.name }), '', { title: 'Runs it once and shows every step' }),
+      item.data && button(labelOf(item) || '+ Label', () => askLabel(item), 'quiet', { title: 'Puts it together with others, like in a folder' }),
       item.data && button('Edit', () => app.go('editor', { name: item.name })),
-      item.data && button('Delete', () => remove(item), 'quiet')),
+      item.data && button('Delete', () => remove(item), 'quiet'))),
     details);
 }
 
-function tree() {
+/** The macros per label, each with a heading that opens and closes it. Without labels it is one plain list. */
+function groups() {
   const { items } = app.state;
+  const all = labels();
+  if (!all.length) return tree(items);
+  // What is inside a menu stays with that menu, unless it has a label of its own.
+  const place = (item, seen = []) => {
+    const parent = !labelOf(item) && !seen.includes(item) && items.find((i) => i.name === item.parent);
+    return parent ? place(parent, [...seen, item]) : labelOf(item);
+  };
+  return [...all, ''].flatMap((label) => {
+    const mine = items.filter((i) => place(i) === label);
+    if (!mine.length) return [];
+    const closed = app.state.closed_labels.includes(label);
+    const on = mine.filter((i) => i.enabled).length;
+    return [h('section.stack', null, h('button.fold', { type: 'button', 'aria-expanded': String(!closed), title: closed ? 'Open' : 'Close',
+      onclick: () => attempt(async () => { await api('fold_label', { label, closed: !closed }); await app.refresh(); }) },
+    h('span.arrow', { 'aria-hidden': 'true' }, closed ? '▸' : '▾'), h('h2', null, label || 'No label'),
+    h('span.soft.small', null, `${mine.length}${on ? `, ${on} switched on` : ''}`)), !closed && tree(mine))];
+  });
+}
+
+function tree(items) {
   const names = new Set(items.map((i) => i.name));
   const drawn = [];
   const seen = new Set();
@@ -128,7 +151,7 @@ export function home(page) {
       return;
     }
     top.replaceChildren(h('div.row', null, h('div.grow', null, h('h1', null, 'What the bot does'),
-      h('p.soft', null, 'Switch on what you want, then press Start.')), button('+ New', () => make(), 'main')), ...tree());
+      h('p.soft', null, 'Switch on what you want, then press Start.')), button('+ New', () => make(), 'main')), ...groups());
   };
   add(page, h('div.home', null, top,
     h('aside.stack', null, h('div.card.stack', null, h('h2', null, 'Activity'), logBox),

@@ -16,7 +16,7 @@ user manual and describes the file formats: read it first.
 
 ## Run and test
     python -m pip install -r requirements.txt       # Python 3.10 or newer, only opencv-python and numpy
-    python -m unittest discover tests               # all tests, about 15 seconds
+    python -m unittest discover tests               # all tests, about a minute
     python -m unittest tests.test_bot.MacroTest     # one group
     python -m tests.pretend                         # the window, on a pretend phone and game
 
@@ -41,10 +41,13 @@ The page has no build step, so reload to see a change. Restart after changing Py
 | `bot/rehearse.py` | tries a macro on a recording. Must agree with what `macros.py` really does |
 | `bot/trial.py` | **Try it**: one real round of a macro, with an event for everything it does. Only listens in on `macros.py` |
 | `bot/pointer.py`, `finder.py` | the box around a click, its `outline`; finding icons in a recording |
+| `bot/sizer.py` | finds a picture from a file in a screenshot, at any size |
 | `bot/studio.py` | `Studio`: everything the window can ask for |
 | `bot/server.py` | the local web server, and its key |
 | `bot/web/` | the page, plain JavaScript modules. `app.js` starts it, `ui.js` has the helpers |
 | `bot/web/choose.js` | saving a picture (screen, name), and choosing one there is |
+| `bot/web/labels.js` | the label of a macro, which groups the first page. Only for show |
+| `bot/web/files.js` | pictures from files, and asking if the size found is right |
 | `bot/web/guide.js` | asks a guide's questions and fills in its macro (`fill`) |
 | `guides/` | the guides themselves |
 | `bot/features/` | for behaviour a macro cannot do, in Python. Empty now |
@@ -80,6 +83,11 @@ the local one.
 - Pictures survive only about 5% difference in size. That is why users make their own.
 - A picture is `<screen of the game>/<what it is>`, such as `shop/claim_button`. Never name one after
   the macro or its role in it. A see-through part of the png is its mask (`Template.mask`).
+- A picture from a file has `"size": "unknown"` (`Template.ready`) and must match nothing, until the user
+  agrees with what `sizer.py` found. Then the pixels from the game take its place. For rare things the size can
+  come from another picture instead (`Studio.use_size`, `"size": "borrowed"`), by area, as one may be turned.
+- A `run` step builds the other macro inside this one (`Macro.called`), with its own checks and tap limit. In circles
+  is refused. In Try it, `Followed` passes its events on under the step that runs it.
 - `under` does two things: the parent must be switched on and, if it has a `screen`, be open.
 - The game ignores instant taps, so a tap is an 80 ms swipe that stays put.
 - On Windows, `adb` programs of different emulators can stop each other's server.

@@ -65,6 +65,11 @@ where it tapped or an arrow where it scrolled. A red box is what came closest wh
   open. Press **+ Add inside** on it to make one.
 - **What it does** shows any of them in words and pictures. **Edit** changes it.
 
+### Labels
+Many macros? Press **+ Label** on one, and type a label or click one you have. Macros with the same label are shown
+together, like in a folder. Click its name to close or open it. A macro has one label at most, and it changes nothing
+about what the macro does. Macros inside a menu stay with that menu, unless you give them a label too.
+
 ## Add icons
 The bot can look for icons by itself, one screen of the game at a time: **Pictures**, then **+ Add icons**.
 You do not need this for the guides, which collect the pictures they need.
@@ -90,6 +95,21 @@ matters, which is good for ores, baubles and anything else on scenery that chang
 
 **Box or shape** does the same for an icon it found. **Click them myself** skips the search.
 
+## Pictures from files
+Icons you have as an image, for example from the game's wiki, can be used too: **Pictures**, then **+ From files**.
+1. Choose the files, drop them there, or copy a picture and press Ctrl+V. Best is only the thing itself, on a
+   see-through background.
+2. They are **not ready yet**: the game draws them bigger, and how much depends on your device. Until then the bot does
+   not see them. Open the screen in the game where they show, and press **Find their size**. Nothing gets tapped.
+3. The bot shows your file next to what it found. Tick what is the same thing. From then on it uses the real one from
+   your game, as with any other picture.
+
+It does not find things that are turned, such as falling ones, greyed out, or partly covered.
+
+**Too rare to wait for?** Click the picture, then **Same size as...**, and choose something you have already that is
+about as big in the game, such as the normal snowflake for a rainbow one. Then it is ready without having been on your
+screen. It is less sure than a picture from your own game, so replace it once you have seen the real one.
+
 ## Make something without a guide
 Press **+ New**, and choose *press buttons* or *collect things* at the bottom. Then:
 1. Press **Record**, do it once by hand in the game, and stop the recording.
@@ -101,6 +121,14 @@ Press **+ New**, and choose *press buttons* or *collect things* at the bottom. T
    their own picture.
 4. **Test** tries it on your recording and shows where it would tap. Nothing gets tapped.
 5. **Save**, then switch it on.
+
+### Build bigger ones from small ones
+Make small macros for things you do often, such as opening the shop or closing a window. In another macro, press
+**+ Add a step**, then **Run another macro**. It does all steps of that one, then goes on with its own.
+- The small one does not need to be switched on. Its switch and *how often* are only for when it runs by itself.
+- It keeps its own screen, limits and checks. Is its screen not there? Then the big one ends, or goes on if you tick that.
+- Has it nothing to do? Then the big one goes on. Does something go wrong in it? Then the big one stops too.
+- Change the small one, and every macro that runs it follows. Things that *collect* cannot be a step.
 
 If you change something while the bot runs, it asks whether to use the new version.
 
@@ -141,6 +169,7 @@ Names starting with `@` are checks written in Python.
 | Macro | |
 |---|---|
 | `every` | seconds between runs |
+| `label` | shows it together with others that have the same one |
 | `when`, `unless` | only start if this is / is not on screen |
 | `under` | the menu it is inside. Only runs while that is on, and open |
 | `screen` | makes it a menu: what shows while it is open. `steps` may be empty |
@@ -152,6 +181,7 @@ Names starting with `@` are checks written in Python.
 | `tap` | tap this image. Not there? The macro ends |
 | `wait_for` | wait until this image is there, or one of these: `["shop/a", "shop/b"]`. At most `timeout` seconds (5) |
 | `swipe` | `[x1, y1, x2, y2]`, each 0 to 1. Needs `when` or `if`. With `repeat` and `unless` it scrolls until something is found |
+| `run` | do all steps of another macro, by its name. Waits at most `timeout` seconds (5) for its screen |
 | `wait` | seconds to wait, alone or after a tap (1) |
 | `if`, `unless` | skip the step if this is not / is on screen |
 | `optional` | go on if the image is not there |

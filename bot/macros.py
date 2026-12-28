@@ -19,10 +19,10 @@ from .config import ROOT, ConfigError, read_json
 from .features.base import DETECTORS, Feature
 
 FOLDER = ROOT / "macros"
-MACRO_KEYS = {"note", "enabled", "every", "under", "when", "unless", "threshold",
+MACRO_KEYS = {"note", "label", "enabled", "every", "under", "when", "unless", "threshold",
               "max_taps", "steps", "collect", "screen"}
-ACTIONS = ("tap", "wait_for", "swipe", "wait")
-STEP_KEYS = {"note", "tap", "wait_for", "swipe", "wait", "if", "unless", "offset", "repeat",
+ACTIONS = ("tap", "wait_for", "swipe", "run", "wait")
+STEP_KEYS = {"note", "tap", "wait_for", "swipe", "run", "wait", "if", "unless", "offset", "repeat",
              "optional", "pick", "not_like", "threshold", "colour", "steady", "then_see",
              "then_gone", "timeout", "ms"}
 
@@ -67,8 +67,10 @@ def same_place(before, after, swipe):
 
 
 class Macro(Feature):
-    def __init__(self, path, device, settings, log, safety):
-        self.name = path.stem
+    def __init__(self, path, device, settings, log, safety, callers=()):
+        """callers: names of the macros that run this one as a step, so they cannot go in circles."""
+        self.name, self.callers = path.stem, (*callers, path.stem)
+        self.safety = safety
         data = read_json(path)
         if not isinstance(data, dict):
             raise ConfigError(f"{self.name}: must be one {{...}} block")
@@ -83,6 +85,8 @@ class Macro(Feature):
         self.max_taps = data.get("max_taps", safety.get("max_taps_per_run", 10))
         self.max_strikes = safety.get("strikes", 3)
         self.strikes = self.taps = 0
+        self.others = 0   # taps by the macros it ran
+        self.called = {}  # name -> the macro, for "run" steps
         self.looked = None  # the last screenshot while waiting for something
         self.templates = {}
         self.steps = data.get("steps") or []
@@ -99,7 +103,7 @@ class Macro(Feature):
         for number, step in enumerate(self.steps, 1):
             where = f"{self.name}, step {number}"
             check_keys(where, step, STEP_KEYS)
-            actions = [a for a in ACTIONS[:3] if a in step]
+            actions = [a for a in ACTIONS[:-1] if a in step]
             if len(actions) > 1 or not (actions or "wait" in step):
                 raise ConfigError(f"{where}: needs one of {', '.join(ACTIONS)}")
             if "swipe" in step:
@@ -107,10 +111,27 @@ class Macro(Feature):
                     raise ConfigError(f'{where}: a swipe is blind, so say where with "when" or "if"')
                 if len(step["swipe"]) != 4 or not all(0 <= n <= 1 for n in step["swipe"]):
                     raise ConfigError(f"{where}: swipe is [x1, y1, x2, y2], each 0 to 1")
+            if "run" in step:
+                self._link(where, step["run"])
             if step.get("pick", "only") not in ("only", "best"):
                 raise ConfigError(f'{where}: pick is "only" or "best"')
             for key in ("tap", "wait_for", "if", "unless", "not_like", "then_see", "then_gone"):
                 self._load(where, names(step.get(key)))
+
+    def _link(self, where, name):
+        """Gets another macro ready to run as a step of this one. It keeps all its own checks."""
+        path = FOLDER / f"{name}.json"
+        if not isinstance(name, str) or path.parent != FOLDER or path.stem != name:
+            raise ConfigError(f"{where}: there is no macro called {name}")
+        if name in self.callers:
+            raise ConfigError(f"{where}: {' runs '.join((*self.callers, name))}, so it would never end")
+        if not path.exists():
+            raise ConfigError(f"{where}: there is no macro called {name}")
+        data = read_json(path)
+        if not isinstance(data, dict) or not data.get("steps"):
+            raise ConfigError(f"{where}: {name} has no steps to run. Collecting things cannot be a step")
+        if name not in self.called:
+            self.called[name] = type(self)(path, self.device, {}, self.log, self.safety, self.callers)
 
     def _load(self, where, wanted):
         for name in wanted:
@@ -121,6 +142,10 @@ class Macro(Feature):
                 self.templates[name] = vision.load(name)
                 if not self.templates[name]:
                     raise ConfigError(f"{where}: no image templates/{name}.png")
+                for template in self.templates[name]:
+                    if not template.ready:
+                        self.log(f"{self.name}: {template.name} is not ready, so it is never seen. "
+                                 "Go to Pictures and press Find their size")
 
     # Looking
 
@@ -190,7 +215,7 @@ class Macro(Feature):
         self.strikes = 0
 
     def tick(self):
-        self.taps = 0
+        self.taps = self.others = 0
         try:
             self._round()
         except Done:
@@ -203,12 +228,19 @@ class Macro(Feature):
                 self.log(f"{self.name}: switched off after {self.strikes} problems in a row. "
                          "Press Start to try again")
             return
-        if self.taps:
+        if self.all_taps:
             self.strikes = 0
+
+    @property
+    def all_taps(self):
+        return self.taps + self.others
 
     def _round(self):
         if not self.right_screen(self.device.screen()):
             return
+        self._steps()
+
+    def _steps(self):
         for self.at, step in enumerate(self.steps):
             self._step(step)
 
@@ -219,7 +251,7 @@ class Macro(Feature):
             for count in range(step.get("repeat", 1)):
                 if not self._tap(step):
                     if count == 0 and not step.get("optional"):
-                        if self.taps:  # quiet when there was nothing to do at all
+                        if self.all_taps:  # quiet when there was nothing to do at all
                             self.log(f"{self.name}: no {' or '.join(names(step['tap']))} to tap, "
                                      "so it ends here")
                         raise Done
@@ -232,6 +264,8 @@ class Macro(Feature):
             if len(names(step["wait_for"])) > 1:  # say which one it was
                 seen = self.showing(self.looked, step["wait_for"])
                 self.log(f"{self.name}: {' and '.join(seen)} showed up")
+        elif "run" in step:
+            self._run(step)
         elif "swipe" in step:
             # Repeats until "if" or "unless" says it is far enough.
             stuck = 0
@@ -248,6 +282,46 @@ class Macro(Feature):
                     break  # the end of the list
         else:
             self.device.wait(step["wait"])
+
+    def _run(self, step):
+        """Another macro, as one step. Nothing to do there is fine, a problem there stops this one too."""
+        other = self.called[step["run"]]
+        ready = self._ready(other, step.get("timeout", 5))
+        if ready is None or not ready and step.get("optional"):
+            self.log(f"{self.name}: goes on without {other.name}")
+            return
+        if not ready:
+            if self.all_taps:
+                self.log(f"{self.name}: {other.name} cannot start here, so it ends here")
+            raise Done
+        self.log(f"{self.name}: runs {other.name}")
+        try:
+            other.play()
+        except Failed as problem:
+            raise Failed(f"{other.name}: {problem}") from problem
+        finally:
+            self.others += other.all_taps
+
+    def play(self):
+        """All its steps, for another macro. It counts its own taps, up to its own limit."""
+        self.taps = self.others = 0
+        try:
+            self._steps()
+        except Done:
+            pass
+
+    def _ready(self, other, timeout):
+        """Waits for the screen of other. None if it is there, but other is not needed now."""
+        end = time.monotonic() + timeout
+        while True:
+            img = self.device.screen()
+            if other.right_screen(img):
+                return True
+            if other.unless and other.sees(img, other.unless):
+                return None
+            if time.monotonic() >= end:
+                return False
+            self.device.wait(0.3)
 
     def _applies(self, step):
         return ("if" not in step and "unless" not in step

@@ -7,6 +7,8 @@ have any shape. Next to it may sit <name>.json:
   threshold  how alike the shape must be, 0..1 (default 0.9)
   colour     how far the colours may be off, 0..255 (default 30, false = any)
   offset     [x, y] from the image to where to tap, in pixels of this image
+  size       for an image from a file: "unknown" until its size in the game is known, it matches
+             nothing yet. "borrowed" if the size was taken from another picture, so it is not exact
 """
 from dataclasses import dataclass
 from fnmatch import fnmatch
@@ -17,8 +19,9 @@ import numpy as np
 from .config import ROOT, ConfigError, read_json
 
 TEMPLATES = ROOT / "templates"
-KEYS = {"screen", "area", "threshold", "colour", "offset", "blocks"}
+KEYS = {"screen", "area", "threshold", "colour", "offset", "blocks", "size"}
 MAX_HITS = 20
+AROUND = (1, 0.97, 1.03, 0.94, 1.06)  # sizes to try if it is not known exactly
 
 
 @dataclass
@@ -58,11 +61,24 @@ class Template:
         if unknown:
             raise ConfigError(f"{self.name}.json: unknown {', '.join(sorted(unknown))}")
 
-    def scaled(self, width, height):
+    @property
+    def ready(self):
+        """Is it known how big this is in the game? Until then it must match nothing."""
+        return self.info.get("size") != "unknown"
+
+    @property
+    def borrowed(self):
+        return self.info.get("size") == "borrowed"
+
+    def area(self):
+        """How many pixels of it count. Unlike its width, turning it does not change that."""
+        return self.img.shape[0] * self.img.shape[1] if self.mask is None else np.count_nonzero(self.mask)
+
+    def scaled(self, width, height, change=1):
         if "screen" not in self.info:
             return self.img
         w, h = self.info["screen"]
-        scale = min(width / w, height / h)
+        scale = min(width / w, height / h) * change
         if abs(scale - 1) < 0.005:
             return self.img
         how = cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR
@@ -123,8 +139,16 @@ def load(pattern):
 
 def find(img, template, threshold=None, colour=None, quick=False):
     """All places where the template is, best first. quick is a few pixels less exact."""
+    if not template.ready:
+        return []
+    tries = [_find(img, template, threshold, colour, quick, change)
+             for change in (AROUND if template.borrowed else (1,))]
+    return max(tries, key=lambda hits: hits[0].score if hits else -1)
+
+
+def _find(img, template, threshold, colour, quick, change):
     height, width = img.shape[:2]
-    small = template.scaled(width, height)
+    small = template.scaled(width, height, change)
     h, w = small.shape[:2]
     left, top, right, bottom = template.info.get("area", (0, 0, 1, 1))
     x0, y0 = int(left * width), int(top * height)

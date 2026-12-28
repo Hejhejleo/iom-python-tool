@@ -3,6 +3,7 @@ import { add, api, app, attempt, button, confirm, dialog, either, h, list, pic, 
 import { choose, lastSection } from './choose.js';
 import { suggest } from './icons.js';
 import { Phone } from './phone.js';
+import { labelOf, labelPicker } from './labels.js';
 
 const put = (target, key, value) => {
   if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete target[key];
@@ -81,10 +82,28 @@ export function editor(page, options) {
 
   // Steps
 
+  const itemOf = (wanted) => app.state.items.find((i) => i.name === wanted);
+  /** Does it get to this macro again, by running others? Then it would never end. */
+  const circles = (one, seen = []) => one === old || (!seen.includes(one)
+    && (itemOf(one)?.data?.steps ?? []).some((step) => step.run && circles(step.run, [...seen, one])));
+  /** The macros that can be a step in this one. */
+  const runnable = () => app.state.items.filter((i) => i.data?.steps?.length && !circles(i.name))
+    .sort((a, b) => labelOf(a).localeCompare(labelOf(b)));
+
+  function runOther() {
+    const others = runnable();
+    if (!others.length) { toast('There is no other macro yet. Make and save a small one first, such as one that opens the shop', { error: true }); return; }
+    dialog((close) => h('div.stack', null, h('h2', null, 'Which one?'),
+      h('p.soft', null, 'It does all its steps, then this one goes on. It does not need to be switched on.'),
+      h('div.choices', null, others.map(({ name: other, data: { steps: its, when, label } }) => h('button.choice', { type: 'button', onclick: () => { close(); insert({ run: other }); } },
+        h('h3', null, other), label && h('p.soft.small', null, label), h('p.soft.small', null, `${its.length} ${its.length === 1 ? 'step' : 'steps'}`, when && [', starts at ', either(when)])))),
+      h('div.row', { style: 'justify-content: flex-end' }, button('Cancel', () => close()))));
+  }
+
   function insert(...steps) {
     const at = chosen === null ? data.steps.length : chosen + 1;
     // Whatever it starts with shows that it is on the right screen.
-    if (!data.when && !data.under && at === 0) put(data, 'when', steps[0].if ?? steps[0].tap);
+    if (!data.when && !data.under && at === 0) put(data, 'when', steps[0].if ?? steps[0].tap ?? itemOf(steps[0].run)?.data.when);
     data.steps.splice(at, 0, ...steps);
     chosen = at + steps.length - 1;
     edited();
@@ -108,6 +127,7 @@ export function editor(page, options) {
         choice('Tap a button', 'Presses something it sees.', tap),
         choice('Wait for one of these', 'Goes on as soon as one of your pictures shows up.', wait),
         choice('Scroll to something', 'Scrolls a list until it finds it.', scroll),
+        choice('Run another macro', 'Does all the steps of one you made, then goes on here.', runOther),
         choice('Pause', 'Waits a few seconds.', () => insert({ wait: 2 }))),
       h('div.row', { style: 'justify-content: flex-end' }, button('Cancel', () => close())));
     });
@@ -141,12 +161,19 @@ export function editor(page, options) {
     } else if (step.swipe) {
       parts.push(field('Until this shows', slot(step, 'unless', 'Click what to scroll to', { base: 'label', anywhere: true })),
         field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'swipes')));
+    } else if (step.run) {
+      const others = [...new Set([step.run, ...runnable().map((i) => i.name)])];
+      parts.push(field('Which macro', h('div.row', null, h('select', { value: step.run, onchange: (e) => { step.run = e.target.value; edited(); } },
+        others.map((n) => h('option', { value: n, selected: n === step.run }, n))),
+      itemOf(step.run) && button('Open it', () => app.go('editor', { name: step.run }), 'quiet')), 'It does not need to be switched on.'),
+      field('Wait for its screen', h('div.row', null, 'at most', number(step, 'timeout', 5), 'seconds')),
+      tick('Go on if it cannot start', Boolean(step.optional), (on) => put(step, 'optional', on || null)));
     } else parts.push(field('Pause', h('div.row', null, number(step, 'wait', 1), 'seconds')));
-    if (step.tap || step.wait_for || step.swipe) {
+    if (step.tap || step.wait_for || step.swipe || step.run) {
       parts.push(field('Only if this shows', slot(step, 'if', 'Click what must be showing', { base: 'label' }),
         step.swipe ? 'Keeps it from scrolling on another screen.' : null));
     }
-    if (step.tap || step.wait_for) {
+    if (step.tap || step.wait_for || step.run) {
       parts.push(field('Not if this shows', slot(step, 'unless', 'Click what must not be showing', { base: 'label' })));
     }
     return h('div.options.stack', null, parts);
@@ -268,6 +295,7 @@ export function editor(page, options) {
         button('Save and try it', (e) => save(e, 'trial'), '', { title: 'Then runs it once in the game, step by step' }), button('Save', (e) => save(e), 'main')),
       h('div.card.stack', null,
         field('Name', h('input', { type: 'text', value: name, onchange: (e) => { name = e.target.value.trim().replace(/\s+/g, '_'); draw(); } })),
+        field('Label', labelPicker(data.label ?? '', (text) => put(data, 'label', text)), 'Shows it together with others, like in a folder.'),
         field('Its screen', slot(data, 'when', 'Click something only this screen has, such as its title', { base: 'title' }),
           insideMenu() ? `Not needed. It only runs while ${data.under} is open.` : list(data.when).length > 1 ? 'It starts when any one of these is showing.' : 'It only works while this is showing.'),
         missing().length > 0 && h('div.error.stack', { style: 'gap: 8px' },

@@ -112,15 +112,15 @@ export const usable = () => app.state.pictures.filter((p) => !p.name.startsWith(
  * Lets the user take a picture that exists already, per part of the game. first: the part on top.
  * With fresh there is also a button to make a new one, then it resolves with true.
  */
-export function library({ ask = 'Pictures you have', first = null, fresh = false } = {}) {
+export function library({ ask = 'Pictures you have', first = null, fresh = false, only = () => true } = {}) {
   return dialog((close) => {
     const groups = h('div.stack');
     const draw = (text) => {
-      const shown = usable().filter((p) => `${section(p.name)} ${p.name}`.toLowerCase().replaceAll('_', ' ').includes(text.toLowerCase().replaceAll('_', ' ')));
+      const shown = usable().filter((p) => only(p) && `${section(p.name)} ${p.name}`.toLowerCase().replaceAll('_', ' ').includes(text.toLowerCase().replaceAll('_', ' ')));
       const names = [...new Set(shown.map((p) => p.name.split('/')[0]))].sort((a, b) => (b === first) - (a === first));
       groups.replaceChildren(...(names.length ? names.map((group) => h('section.stack.tight', null, h('h3', null, section(group)),
         h('div.grid', null, shown.filter((p) => p.name.startsWith(`${group}/`)).map((p) => h('button.tile', { type: 'button', onclick: () => close(p.name) },
-          h('div.frame', null, h('img', { src: source(p), alt: '' })), h('b', null, title(p.name)))))))
+          h('div.frame', null, h('img', { src: source(p), alt: '' })), h('b', null, title(p.name)), p.info.size === 'unknown' && h('span.small.error', null, 'Not ready yet'))))))
         : [h('p.soft', null, 'No pictures like that.')]));
     };
     draw('');
