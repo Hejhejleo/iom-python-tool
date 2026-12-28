@@ -15,7 +15,7 @@ user manual and describes the file formats: read it first.
 5. **Simple to use.** Plain, short words in the window, one clear next step, and errors that say what to do.
 
 ## Run and test
-    python -m pip install -r requirements.txt       # Python 3.11, only opencv-python and numpy
+    python -m pip install -r requirements.txt       # Python 3.10 or newer, only opencv-python and numpy
     python -m unittest discover tests               # all tests, about 15 seconds
     python -m unittest tests.test_bot.MacroTest     # one group
     python -m tests.pretend                         # the window, on a pretend phone and game

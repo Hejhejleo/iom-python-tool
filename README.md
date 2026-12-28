@@ -2,7 +2,27 @@
 
 Runs on Windows, macOS and Linux, with an emulator or a real Android phone.
 
-    python -m pip install -r requirements.txt
+## Install
+You need [Python](https://www.python.org/downloads/) 3.10 or newer, and an Android emulator such as MuMu,
+BlueStacks or LDPlayer. The bot uses the `adb` program that comes with it. For a real phone, also get
+[Android platform-tools](https://developer.android.com/tools/releases/platform-tools), and put its folder in your PATH.
+
+**Windows**
+1. On GitHub press **Code**, then **Download ZIP**, and unpack it. Or use `git clone`.
+2. Double-click `start.bat`. The first time it installs what it needs, in this folder only.
+   If Windows warns about it, press **More info**, then **Run anyway**.
+
+**macOS and Linux**, in the folder of the bot:
+
+    python3 -m venv .venv
+    .venv/bin/python -m pip install -r requirements.txt
+    .venv/bin/python main.py
+
+**A newer version:** use `git pull`, or unpack the new ZIP over the old folder. Your macros, pictures and
+settings stay.
+
+There are more commands. On Windows, `.\start.bat run` and `.\start.bat check` do the same as these:
+
     python main.py          # the window
     python main.py run      # no window, Ctrl+C stops
     python main.py check    # what does it recognise right now? also writes screen.png
