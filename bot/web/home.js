@@ -3,6 +3,7 @@ import { add, api, app, attempt, button, either, h, howOften, list, means, sente
 import { guideCards, make } from './guide.js';
 import { connect } from './connect.js';
 import { askLabel, labelOf, labels } from './labels.js';
+import { exportFile, importFile } from './share.js';
 
 let logBox = null;
 const open = new Set(); // names of cards that show what they do
@@ -22,6 +23,24 @@ async function remove(item) {
   await app.refresh();
   toast(`${item.name} deleted. Its pictures are kept`, { action: 'Undo', run: async () => {
     await attempt(() => api('undo', { key: answer.undo }));
+    await app.refresh();
+  } });
+}
+
+async function duplicate(item) {
+  const copy = await attempt(() => api('duplicate', { name: item.name }));
+  if (!copy) return;
+  await app.refresh();
+  app.go('editor', { name: copy.name });
+  toast(`This is the copy, called ${copy.name}. Change what is different`);
+}
+
+async function allOff() {
+  const answer = await attempt(() => api('switch_all_off'));
+  if (!answer) return;
+  await app.refresh();
+  toast('Everything is switched off', { action: 'Undo', run: async () => {
+    await attempt(async () => { for (const name of answer.names) await api('switch', { name, on: true }); });
     await app.refresh();
   } });
 }
@@ -90,6 +109,7 @@ function card(item, child) {
       item.data && item.data.steps?.length !== 0 && button('Try it', () => app.go('trial', { name: item.name }), '', { title: 'Runs it once and shows every step' }),
       item.data && button(labelOf(item) || '+ Label', () => askLabel(item), 'quiet', { title: 'Puts it together with others, like in a folder' }),
       item.data && button('Edit', () => app.go('editor', { name: item.name })),
+      item.data && button('Duplicate', () => duplicate(item), 'quiet', { title: 'Makes a copy, for something similar' }),
       item.data && button('Delete', () => remove(item), 'quiet'))),
     details);
 }
@@ -147,11 +167,14 @@ export function home(page) {
     if (!app.state.items.length) { // nothing yet, so start with the guides
       top.replaceChildren(h('div', null, h('h1', null, 'What should the bot do?'),
         h('p.soft', null, 'Pick one. It asks you a few questions, and you click the answers in the game\'s own pictures.')),
-      guideCards());
+      guideCards(), h('div.row', null, h('span.soft', null, 'Do you have a file with macros?'), button('Import', importFile)));
       return;
     }
-    top.replaceChildren(h('div.row', null, h('div.grow', null, h('h1', null, 'What the bot does'),
-      h('p.soft', null, 'Switch on what you want, then press Start.')), button('+ New', () => make(), 'main')), ...groups());
+    top.replaceChildren(h('div.row.wrap', null, h('div.grow', null, h('h1', null, 'What the bot does'),
+      h('p.soft', null, 'Switch on what you want, then press Start.')), 
+    app.state.items.some((i) => i.enabled) && button('Switch all off', allOff, 'quiet'),
+    button('Import', importFile, 'quiet', { title: 'Adds macros and pictures from a file' }),
+    button('Export', exportFile, 'quiet', { title: 'Puts macros and their pictures in a file' }), button('+ New', () => make(), 'main')), ...groups());
   };
   add(page, h('div.home', null, top,
     h('aside.stack', null, h('div.card.stack', null, h('h2', null, 'Activity'), logBox),

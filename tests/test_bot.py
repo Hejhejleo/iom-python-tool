@@ -1,6 +1,7 @@
 """Run with: python -m unittest discover tests"""
 import base64
 import gzip
+import io
 import json
 import tempfile
 import threading
@@ -8,6 +9,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 from unittest import mock
 
@@ -15,7 +17,7 @@ import cv2
 import numpy as np
 
 from bot import (capture, collect, config, connection, device, engine, finder, macros, pointer, rehearse,
-                 server, studio, trial, vision)
+                 server, share, studio, trial, vision)
 from tests import pretend
 
 GREEN, RED, BLUE = (60, 180, 20), (40, 30, 170), (200, 90, 30)
@@ -869,7 +871,7 @@ class StudioTest(FolderTest):
     """What the window does with the files."""
 
     def setUp(self):
-        super().setUp()
+        FolderTest.setUp(self)  # ShareTest uses this too
         for target, name, path in ((config, "LOCAL", "local.json"), (studio, "TRASH", "trash")):
             patch = mock.patch.object(target, name, self.root / path)
             patch.start()
@@ -998,6 +1000,150 @@ class StudioTest(FolderTest):
         for path in ("/../server.py", "/%2e%2e/server.py", "/picture/../../config",
                      "/picture/%2e%2e/config"):
             self.assertEqual(ask(path, Cookie=cookie), 404)
+
+
+class ShareTest(FolderTest):
+    """Export and import, copies, and the switch for all."""
+
+    saved = StudioTest.saved
+
+    def setUp(self):
+        StudioTest.setUp(self)
+        self.image("main/open", icon(RED, 2), screen=[500, 900])
+        self.image("main/unused", icon(RED, 4))
+        self.image("never/price", icon(RED, 5))
+        self.studio.save_macro("open_shop", {"when": "main/open", "steps": [{"tap": "main/open"}]})
+        self.studio.save_macro("daily", {**self.data, "steps": [{"run": "open_shop"}, {"tap": "shop/cl*"}]})
+        self.studio.save_macro("other", self.data)
+
+    def elsewhere(self):
+        """The rest of the test is on a computer with nothing on it."""
+        for target, name in ((vision, "TEMPLATES"), (macros, "FOLDER")):
+            path = self.root / "elsewhere" / name
+            path.mkdir(parents=True)
+            patch = mock.patch.object(target, name, path)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    @staticmethod
+    def packed(**files):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as package:
+            for name, content in files.items():
+                package.writestr(name, content if isinstance(content, (bytes, str)) else json.dumps(content))
+        return base64.b64encode(out.getvalue()).decode()
+
+    def test_export_takes_what_it_needs(self):
+        look = self.studio.share_look(["daily"])
+        self.assertEqual(look["macros"], ["daily", "open_shop"])
+        self.assertEqual(look["pictures"], ["main/open", "never/price", "shop/claim", "shop/title"])
+        self.assertEqual(look["missing"], [])
+        self.assertIn("main/unused", self.studio.share_look()["pictures"])
+        (vision.TEMPLATES / "shop/title.png").unlink()
+        self.assertEqual(self.studio.share_look(["daily"])["missing"], ["shop/title"])
+        with self.assertRaises(config.ConfigError):
+            self.studio.share([])
+
+    def test_there_and_back(self):
+        self.studio.switch("daily", True)
+        before = {n: self.saved(n) for n in ("daily", "open_shop", "other")}
+        file = self.studio.share()
+        self.assertRegex(file["name"], "everything.*zip")
+        look = self.studio.import_look(file["data"])
+        self.assertEqual({t["state"] for t in look["macros"] + look["pictures"]}, {"same"})
+        self.elsewhere()
+        done = self.studio.import_file(file["data"])
+        self.assertEqual((sorted(done["macros"]), done["left_out"]), (sorted(before), {}))
+        self.assertEqual({n: self.saved(n) for n in before}, before)
+        self.assertEqual(vision.load("main/open")[0].info, {"screen": [500, 900]})
+        self.assertFalse(any(i["enabled"] for i in self.studio.state()["items"]))
+        self.studio.undo(done["undo"])
+        self.assertEqual((self.studio.state()["items"], self.studio.state()["pictures"]), ([], []))
+
+    def test_never_changes_yours_unless_asked(self):
+        file = self.studio.share(["daily"])["data"]
+        self.studio.save_macro("open_shop", {"when": "main/open", "steps": [{"wait": 1}]}, "open_shop")
+        self.studio.save_macro("daily", self.data, "daily")
+        self.image("shop/claim", icon(BLUE, 9))
+        self.studio.switch("daily", True)
+        mine = [self.saved("daily"), self.saved("open_shop"), (vision.TEMPLATES / "shop/claim.png").read_bytes()]
+
+        def now():
+            return [self.saved("daily"), self.saved("open_shop"),
+                    (vision.TEMPLATES / "shop/claim.png").read_bytes()]
+        self.studio.import_file(file)
+        self.assertEqual(now(), mine)
+
+        both = self.studio.import_file(file, {"macros": {"daily": "both", "open_shop": "both"}})
+        self.assertEqual(now(), mine)
+        self.assertEqual(sorted(both["macros"]), ["daily_2", "open_shop_2"])
+        self.assertEqual(self.saved("daily_2")["steps"][0], {"run": "open_shop_2"})
+        self.studio.undo(both["undo"])
+        self.assertFalse((macros.FOLDER / "daily_2.json").exists())
+
+        done = self.studio.import_file(file, {"macros": {"daily": "new"}, "pictures": {"shop/claim": "new"}})
+        self.assertNotEqual(now()[0], mine[0])
+        self.assertEqual(now()[1], mine[1])
+        self.assertNotEqual(now()[2], mine[2])
+        on = {i["name"]: i["enabled"] for i in self.studio.state()["items"]}
+        self.assertFalse(on["daily"])  # the switch was for the old one
+        self.studio.undo(done["undo"])
+        self.assertEqual(now(), mine)
+        self.assertTrue({i["name"]: i["enabled"] for i in self.studio.state()["items"]}["daily"])
+
+    def test_leaves_out_what_cannot_work(self):
+        self.studio.switch("other", True)
+        mine = self.saved("other")
+        good = {"when": "shop/title", "steps": [{"tap": "shop/claim"}]}
+        done = self.studio.import_file(self.packed(**{
+            "macros/good.json": {**good, "enabled": True}, "macros/other.json": {**good, "tapp": 1},
+            "macros/runs.json": {**good, "steps": [{"run": "gone"}]},
+            "macros/runs_it.json": {**good, "steps": [{"run": "runs"}]},
+            "macros/blind.json": {"steps": [{"tap": "shop/claim"}]},
+            "macros/odd.json": {**good, "every": "x"}}), {"macros": {"other": "new"}})
+        self.assertEqual(done["macros"], ["good"])
+        self.assertEqual(set(done["left_out"]), {"other", "runs", "runs_it", "blind", "odd"})
+        self.assertFalse(self.saved("good")["enabled"])
+        self.assertEqual(self.saved("other"), mine)
+        self.studio.undo(done["undo"])
+        self.assertEqual(self.saved("other"), mine)
+        on = {i["name"]: i["enabled"] for i in self.studio.state()["items"]}
+        self.assertEqual(on, {"daily": False, "open_shop": False, "other": True})
+
+    def test_refuses_bad_files(self):
+        png = (vision.TEMPLATES / "shop/claim.png").read_bytes()
+        before = sorted(p for p in self.root.rglob("*") if p.is_file())
+        for files in ({}, {"../macros/x.json": {}}, {"macros/../../x.json": {}}, {"templates/a/../../x.png": png},
+                      {"macros/x.json": "{"}, {"macros/x.json": []}, {"macros/x.json": {"steps": [1]}},
+                      {"macros/x.json": {"steps": [{"run": []}]}}, {"macros/never.json": {}},
+                      {"macros/x.json": {}, "macros/X.json": {}}, {"templates/a/b.png": b"MZ"},
+                      {"templates/a/b.png": png, "templates/a/b.json": {"screen": "big"}},
+                      {"templates/a/b.png": png, "templates/a/b.json": {"what": 1}}):
+            with self.assertRaises(config.ConfigError, msg=files):
+                self.studio.import_file(self.packed(**files))
+        for data in ("", "hello", base64.b64encode(b"PK\x03\x04 nonsense").decode()):
+            with self.assertRaises(config.ConfigError):
+                self.studio.import_look(data)
+        with mock.patch.object(share, "MOST_BYTES", 10), self.assertRaisesRegex(config.ConfigError, "too big"):
+            self.studio.import_look(self.packed(**{"macros/x.json": self.data}))
+        self.assertEqual(sorted(p for p in self.root.rglob("*") if p.is_file()), before)
+
+    def test_duplicate(self):
+        self.studio.switch("daily", True)
+        self.assertEqual(self.studio.duplicate("daily"), {"name": "daily_2"})
+        self.assertEqual(self.studio.duplicate("daily_2"), {"name": "daily_3"})
+        self.assertEqual(self.saved("daily_3"), self.saved("daily"))
+        on = {i["name"]: i["enabled"] for i in self.studio.state()["items"]}
+        self.assertEqual([n for n in on if on[n]], ["daily"])
+        with self.assertRaises(config.ConfigError):
+            self.studio.duplicate("nothing")
+
+    def test_switch_all_off(self):
+        self.studio.switch("daily", True)
+        self.studio.switch("other", True)
+        self.assertEqual(self.studio.switch_all_off(), {"names": ["daily", "other"]})
+        self.assertFalse(any(i["enabled"] for i in self.studio.state()["items"]))
+        self.assertEqual(self.studio.switch_all_off(), {"names": []})
 
 
 class FinderTest(FolderTest):

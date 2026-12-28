@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import connection, capture, config, finder, macros, pointer, sizer, vision
+from . import connection, capture, config, finder, macros, pointer, share, sizer, vision
 from .collect import Collector
 from .config import ConfigError
 from .device import Device
@@ -61,6 +61,14 @@ def write_mask(shape):
     h, w = shape.shape
     png = cv2.imencode(".png", np.dstack([np.full((h, w, 3), 255, np.uint8), shape]))[1]
     return "data:image/png;base64," + base64.b64encode(png).decode()
+
+
+def read_file(data):
+    """A file as the page sends it, in a data address."""
+    try:
+        return base64.b64decode(str(data).split(",")[-1], validate=True)
+    except binascii.Error:
+        return b""
 
 
 def walk(value, change):
@@ -280,6 +288,14 @@ class Studio:
         config.save_local({"features": {name: {"enabled": on}}})
         self.revision += 1
 
+    def switch_all_off(self):
+        """Gives the names of what was on, so the page can offer to undo it."""
+        with self.lock:
+            on = [item["name"] for item in self.state()["items"] if item["enabled"]]
+            for name in on:
+                self.switch(name, False)
+        return {"names": on}
+
     # Try it: one round, step by step
 
     def _not_while_trying(self):
@@ -444,14 +460,10 @@ class Studio:
         path = picture_path(name)
         if name.startswith("never/"):  # it would not protect anything until its size is known
             raise ConfigError("Never-tap pictures have to come from your own screen")
-        try:
-            data = base64.b64decode(str(data).split(",")[-1], validate=True)
-        except binascii.Error:
-            data = b""
         with self.lock:
             if path.exists():
                 raise ConfigError(f"There already is a picture called {name}")
-            capture.save_file(data, name)
+            capture.save_file(read_file(data), name)
             self.changed()
 
     def find_sizes(self):
@@ -617,8 +629,8 @@ class Studio:
             self.changed()
         return {"undo": undo}
 
-    def _throw_away(self, paths, settings=None):
-        """Moves files to .trash, where Undo finds them."""
+    def _throw_away(self, paths, settings=None, added=()):
+        """Moves files to .trash, where Undo finds them. added: new files, that Undo takes away."""
         key = f"{time.time_ns()}"
         moved = []
         for path in paths:
@@ -627,15 +639,17 @@ class Studio:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(path), str(target))
                 moved.append((path, target))
-        self.deleted[key] = (moved, settings)
+        self.deleted[key] = (moved, settings, added)
         return key
 
     def undo(self, key):
         with self.lock:
-            moved, settings = self.deleted.get(key, ([], None))
-            if any(path.exists() for path, _ in moved):
+            moved, settings, added = self.deleted.get(key, ([], None, ()))
+            if any(path.exists() and path not in added for path, _ in moved):
                 raise ConfigError("Something with that name exists again, so it stays deleted")
             self.deleted.pop(key, None)
+            if added:
+                self._throw_away(added)
             for path, target in moved:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(target), str(path))
@@ -743,15 +757,173 @@ class Studio:
                                       "Change that first")
                 if self._runs(data, name):
                     raise ConfigError(f"{other.stem} runs {name} as a step. Take that step out first")
-            # Forget its switch too, or a new one with this name would start switched on.
-            local = config.read_json(config.LOCAL) if config.LOCAL.exists() else {}
-            setting = local.get("features", {}).pop(name, None)
-            if setting is not None:
-                config.write_json(config.LOCAL, local)
-            undo = self._throw_away([path], {name: setting} if setting is not None else None)
+            undo = self._throw_away([path], self._forget_switches([name]))
             self.changed()
             if self.engine.running:  # gone means gone, also in the run that is going on
                 for feature in self.engine.session.features:
                     if feature.name == name:
                         feature.enabled = False
         return {"undo": undo}
+
+    @staticmethod
+    def _forget_switches(names):
+        """Or a new macro with one of these names would start switched on. Gives what they were."""
+        local = config.read_json(config.LOCAL) if config.LOCAL.exists() else {}
+        features = local.get("features", {})
+        before = {name: features.pop(name) for name in names if name in features}
+        if before:
+            config.write_json(config.LOCAL, local)
+        return before
+
+    @staticmethod
+    def _free_name(name, taken=()):
+        """Craft_2 for Craft, and Craft_3 for Craft_2, or the first one after it that is free."""
+        start, number = re.fullmatch(r"(.+?)(?:_(\d{1,4}))?", name).groups()
+        taken, number = {t.lower() for t in taken}, int(number or 1) + 1
+        while f"{start}_{number}".lower() in taken or macro_path(f"{start}_{number}").exists():
+            number += 1
+        return f"{start}_{number}"
+
+    def duplicate(self, name):
+        """A copy to change into something similar. It uses the same pictures, and is switched off."""
+        path = macro_path(name)
+        with self.lock:
+            if not path.exists():
+                raise ConfigError(f"There is no {name}")
+            new = self._free_name(name)
+            self._forget_switches([new])
+            config.write_json(macro_path(new), {**config.read_json(path), "enabled": False})
+            self.changed()
+        return {"name": new}
+
+    # Export and import, see share.py
+
+    def share_look(self, names=None):
+        """What would go in an export of these macros. None: everything there is."""
+        chosen, pictures, missing = share.contents(names, dict(self._by_name()))
+        return {"macros": chosen, "pictures": pictures, "missing": missing}
+
+    def share(self, names=None):
+        """The export itself, as a file for the page to save."""
+        with self.lock:
+            files = dict(self._by_name())
+            chosen, pictures, _ = share.contents(names, files)
+            if not chosen and names is not None:
+                raise ConfigError("Choose at least one macro")
+            data = share.pack(chosen, pictures, files)
+        name = f"{names[0]}.zip" if names and len(names) == 1 else (
+            f"obelisk_{'macros' if names else 'everything'}_{time.strftime('%Y-%m-%d')}.zip")
+        return {"name": name, "data": base64.b64encode(data).decode()}
+
+    def _by_name(self):
+        return ((path.stem, data) for path, data in self._files())
+
+    def import_look(self, data):
+        """What is in a file, and what of it is here already. Saves nothing."""
+        found, pictures = share.unpack(read_file(data))
+        return {"macros": [{"name": name, "state": self._compare_macro(name, theirs)}
+                           for name, theirs in found.items()],
+                "pictures": [self._offer(name, *theirs) for name, theirs in pictures.items()]}
+
+    @staticmethod
+    def _compare_macro(name, theirs):
+        path = macro_path(name)
+        if not path.exists():
+            return "new"
+        try:
+            return "same" if share.same_macro(config.read_json(path), theirs) else "different"
+        except (ConfigError, AttributeError):
+            return "different"
+
+    @staticmethod
+    def _offer(name, png, info):
+        state = share.compare_picture(name, png, info)
+        offer = {"name": name, "state": state}
+        if state == "different":  # to show next to the one there is
+            offer["image"] = "data:image/png;base64," + base64.b64encode(png).decode()
+        return offer
+
+    def import_file(self, data, choices=None):
+        """Saves what is in a file. Nothing that is here already changes, unless choices says so.
+
+        choices: {"macros": {name: "mine", "new" or "both"}, "pictures": {name: "mine" or "new"}}
+        """
+        choices = choices or {}
+        found, pictures = share.unpack(read_file(data))
+        with self.lock:
+            names, images = {}, {}  # what to save: {name in the file: name here}, {name: (png, info)}
+            for name, theirs in found.items():
+                state = self._compare_macro(name, theirs)
+                choice = "new" if state == "new" else "mine" if state == "same" else (
+                    choices.get("macros", {}).get(name, "mine"))
+                if choice != "mine":
+                    names[name] = name if choice == "new" else self._free_name(
+                        name, [*found, *names.values()])
+            for name, theirs in pictures.items():
+                state = share.compare_picture(name, *theirs)
+                if state == "new" or (state == "different"
+                                      and choices.get("pictures", {}).get(name) == "new"):
+                    images[name] = theirs
+            ours = {new: self._tidy(new, found[name], names) for name, new in names.items()}
+            paths = [macro_path(name) for name in ours]
+            for name in images:
+                paths += [picture_path(name), picture_path(name).with_suffix(".json")]
+            undo = self._throw_away(paths, self._forget_switches(ours))
+            for name, (png, info) in images.items():
+                path = picture_path(name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(png)
+                config.write_json(path.with_suffix(".json"), info)
+            macros.FOLDER.mkdir(exist_ok=True)
+            for name, theirs in ours.items():
+                config.write_json(macro_path(name), theirs)
+            left_out = self._take_out_broken(ours, undo)
+            moved, settings, _ = self.deleted[undo]
+            mine = [macro_path(name) for name in left_out]  # back in place, so not to be undone
+            self.deleted[undo] = (moved, settings, [p for p in paths if p.exists() and p not in mine])
+            self.changed()
+        return {"undo": undo, "macros": [n for n in ours if n not in left_out],
+                "pictures": len(images), "left_out": left_out}
+
+    @staticmethod
+    def _tidy(name, data, names):
+        """A macro from a file as it is saved here: switched off, and with the new names of the others."""
+        data = {**data, "enabled": False}
+        if isinstance(data.get("label"), str) and data["label"].strip():
+            data["label"] = " ".join(data["label"].split())[:30].strip()
+        else:
+            data.pop("label", None)
+        if "collect" not in data:
+            data["steps"] = [{**s, "run": names.get(s["run"], s["run"])} if s.get("run") else s
+                             for s in data.get("steps") or []]
+        if data.get("under"):
+            data["under"] = names.get(data["under"], data["under"])
+        return data
+
+    def _take_out_broken(self, ours, undo):
+        """Macros from a file that cannot work, with why. What they took the place of comes back."""
+        left_out, before = {}, -1
+        while len(left_out) != before:  # one that runs a broken one is broken too
+            before = len(left_out)
+            for name, data in ours.items():
+                if name in left_out:
+                    continue
+                try:
+                    macro_path(data.get("under") or name)
+                    every = data.get("every", 60)
+                    if isinstance(every, bool) or not isinstance(every, (int, float)) or every <= 0:
+                        raise ConfigError("How often must be a number above 0")
+                    self._check_screen(data)
+                    self._build(name, data)
+                except Exception as error:  # anything can be in there
+                    left_out[name] = str(error) if isinstance(error, ConfigError) else share.DAMAGED
+                    macro_path(name).unlink()
+                    moved, settings, added = self.deleted[undo]
+                    for path, target in moved:
+                        if path == macro_path(name):
+                            shutil.move(str(target), str(path))
+                    moved = [pair for pair in moved if pair[0] != macro_path(name)]
+                    if name in (settings or {}):
+                        config.save_local({"features": {name: settings.pop(name)}})
+                    self.deleted[undo] = (moved, settings, added)
+        return left_out

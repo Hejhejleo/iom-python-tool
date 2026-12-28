@@ -70,6 +70,27 @@ Many macros? Press **+ Label** on one, and type a label or click one you have. M
 together, like in a folder. Click its name to close or open it. A macro has one label at most, and it changes nothing
 about what the macro does. Macros inside a menu stay with that menu, unless you give them a label too.
 
+### Copies, and all off
+**Duplicate** makes a copy of a macro, to change into something similar. It uses the same pictures and is switched off.
+**Switch all off** at the top switches off everything at once. Press **Undo** to get it back as it was.
+
+## Export and import
+**Export**, at the top of the first page, puts macros in one `.zip` file: to keep safe, for another computer, or for someone
+else. Tick one macro, several, a whole label, or **Everything**. What they need comes along by itself: their pictures,
+the macros they run, the menu they are inside, and your never-tap pictures.
+
+**Import** shows what is in such a file before it adds anything.
+- Nothing of yours changes unless you choose it. Is there another macro with the same name? Then you can keep both. For a
+  picture you see both, next to each other.
+- New macros come switched off. **Undo** takes everything out again.
+- A macro that cannot work here is left out, and it says why.
+- Pictures from another device may not match well on yours. **Find on the screen now** on the Pictures page shows
+  which ones do. Replace the others.
+- A file from someone else can tap anything in your game that it has a picture of. So look at **What it does** first, and use
+  **Try it** with **Ask me before every tap**.
+
+The address of your device and your switches are not in the file.
+
 ## Add icons
 The bot can look for icons by itself, one screen of the game at a time: **Pictures**, then **+ Add icons**.
 You do not need this for the guides, which collect the pictures they need.
@@ -182,7 +203,7 @@ Names starting with `@` are checks written in Python.
 | `wait_for` | wait until this image is there, or one of these: `["shop/a", "shop/b"]`. At most `timeout` seconds (5) |
 | `swipe` | `[x1, y1, x2, y2]`, each 0 to 1. Needs `when` or `if`. With `repeat` and `unless` it scrolls until something is found |
 | `run` | do all steps of another macro, by its name. Waits at most `timeout` seconds (5) for its screen |
-| `wait` | seconds to wait, alone or after a tap (1) |
+| `wait` | seconds to wait, alone or after a tap (1). The window writes 0.5 for new taps |
 | `if`, `unless` | skip the step if this is not / is on screen |
 | `optional` | go on if the image is not there |
 | `repeat` | tap or swipe up to this many times. With `then_see`, it taps again only if that did not appear |

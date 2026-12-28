@@ -26,6 +26,8 @@ STEP_KEYS = {"note", "tap", "wait_for", "swipe", "run", "wait", "if", "unless", 
              "optional", "pick", "not_like", "threshold", "colour", "steady", "then_see",
              "then_gone", "timeout", "ms"}
 
+PICTURE_KEYS = ("tap", "wait_for", "if", "unless", "not_like", "then_see", "then_gone")
+
 
 class Done(Exception):
     """Nothing more to do this round. Not a problem."""
@@ -119,7 +121,7 @@ class Macro(Feature):
                 self._link(where, step["run"])
             if step.get("pick", "only") not in ("only", "best"):
                 raise ConfigError(f'{where}: pick is "only" or "best"')
-            for key in ("tap", "wait_for", "if", "unless", "not_like", "then_see", "then_gone"):
+            for key in PICTURE_KEYS:
                 self._load(where, names(step.get(key)))
 
     def _link(self, where, name):

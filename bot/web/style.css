@@ -111,6 +111,7 @@ button.pic:hover { border-color: var(--accent); }
 .tile.drop-before { box-shadow: -8px 0 0 -4px var(--accent-fill); } .tile.drop-after { box-shadow: 8px 0 0 -4px var(--accent-fill); }
 
 .pixels { image-rendering: pixelated; min-height: 60px; }
+.pick-list { max-height: 45vh; overflow: auto; }
 .drop-zone { border-style: dashed; text-align: center; } .drop-zone.on { border-color: var(--accent-fill); }
 .pairs { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }

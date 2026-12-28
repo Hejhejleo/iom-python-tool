@@ -42,12 +42,14 @@ The page has no build step, so reload to see a change. Restart after changing Py
 | `bot/trial.py` | **Try it**: one real round of a macro, with an event for everything it does. Only listens in on `macros.py` |
 | `bot/pointer.py`, `finder.py` | the box around a click, its `outline`; finding icons in a recording |
 | `bot/sizer.py` | finds a picture from a file in a screenshot, at any size |
+| `bot/share.py` | export and import: what a macro needs, and checking a file that may come from anyone |
 | `bot/studio.py` | `Studio`: everything the window can ask for |
 | `bot/server.py` | the local web server, and its key |
 | `bot/web/` | the page, plain JavaScript modules. `app.js` starts it, `ui.js` has the helpers |
 | `bot/web/choose.js` | saving a picture (screen, name), and choosing one there is |
 | `bot/web/labels.js` | the label of a macro, which groups the first page. Only for show |
 | `bot/web/files.js` | pictures from files, and asking if the size found is right |
+| `bot/web/share.js` | the windows of Export and Import |
 | `bot/web/guide.js` | asks a guide's questions and fills in its macro (`fill`) |
 | `guides/` | the guides themselves |
 | `bot/features/` | for behaviour a macro cannot do, in Python. Empty now |
@@ -67,12 +69,15 @@ the local one.
   Swipes need a screen too. Only collectors tap from one screenshot, and stay inside their area.
 - Pictures in `templates/never` block taps on and near them. `gem_price` is shipped for this reason.
 - The game must be the app in front. Limits on taps per run and on failures in a row stay.
+- An import is not trusted (`share.unpack`), overwrites nothing without a choice, and comes switched off.
 - When unsure, the bot does nothing and says why in the log.
 - The window listens on 127.0.0.1 only, and needs its key.
 
 ## Changing things
 - **A new kind of step:** `STEP_KEYS` and `_step` in `macros.py`, `rehearse.py`, `trial.py`, `sentence` in `ui.js`,
   the editor, the README table, and a test.
+- **A new key with pictures in a step:** also `PICTURE_KEYS` in `macros.py`, or an export leaves them out.
+- **A new setting of a picture:** `KEYS` in `vision.py`, and `check_picture` in `share.py`.
 - **A new guide:** a file in `guides/`, see "Add a guide" in the README. A test checks that its answers
   and questions match. Try it on the pretend game.
 - **A new page:** a function in `bot/web/`, listed in `PAGES` in `app.js`.

@@ -5,6 +5,10 @@ import { suggest } from './icons.js';
 import { Phone } from './phone.js';
 import { labelOf, labelPicker } from './labels.js';
 
+/** New taps pause this long after them, in seconds. Old macros that do not say so have 1. */
+const PAUSE = 0.5;
+const quick = (step) => (step.tap ? { wait: PAUSE, ...step } : step);
+
 const put = (target, key, value) => {
   if (value === undefined || value === null || value === '' || (Array.isArray(value) && !value.length)) delete target[key];
   else target[key] = value;
@@ -22,7 +26,7 @@ export function editor(page, options) {
   for (const kind of ['still', 'falling']) { // brought along from Add icons
     if (options.add?.[kind]?.length) data.collect[kind] = options.add[kind];
   }
-  if (options.add?.steps) data.steps = options.add.steps.map((tap) => ({ tap }));
+  if (options.add?.steps) data.steps = options.add.steps.map((tap) => quick({ tap }));
   if (data.steps?.length && !data.when && !data.under && !item) data.when = data.steps[0].tap;
   let results = null; // of the last Test
   let chosen = null;  // number of the open step
@@ -104,7 +108,7 @@ export function editor(page, options) {
     const at = chosen === null ? data.steps.length : chosen + 1;
     // Whatever it starts with shows that it is on the right screen.
     if (!data.when && !data.under && at === 0) put(data, 'when', steps[0].if ?? steps[0].tap ?? itemOf(steps[0].run)?.data.when);
-    data.steps.splice(at, 0, ...steps);
+    data.steps.splice(at, 0, ...steps.map(quick));
     chosen = at + steps.length - 1;
     edited();
   }
@@ -154,7 +158,7 @@ export function editor(page, options) {
       field('And then', tapped ? h('span', null, 'Taps the one that showed up, in the next step')
         : h('div.row', null, h('span', null, 'Goes on to the next step'),
           button('Tap it first', () => {
-            data.steps.splice(data.steps.indexOf(step) + 1, 0, { tap: structuredClone(step.wait_for) });
+            data.steps.splice(data.steps.indexOf(step) + 1, 0, quick({ tap: structuredClone(step.wait_for) }));
             edited();
           }, '', { title: 'Adds a step that taps the one that showed up' }))),
         field('At most', h('div.row', null, number(step, 'timeout', 5), 'seconds')),

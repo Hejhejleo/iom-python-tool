@@ -22,6 +22,7 @@ from .config import ConfigError
 from .studio import Studio, picture_path
 
 PAGE = Path(__file__).parent / "web"
+BIGGEST = 60_000_000  # bytes in one request. Only an import comes near it
 RUNNING = config.ROOT / ".window.json"  # where the open window is, while there is one
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript",
          ".svg": "image/svg+xml"}
@@ -170,7 +171,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length") or 0)
-        body = self.rfile.read(min(length, 5_000_000))
+        if length > BIGGEST:
+            self.close_connection = True  # the rest of it is never read
+            self.send({"error": "This file is too big"}, status=413)
+            return
+        body = self.rfile.read(length)
         # Forms on other websites cannot send this kind of content.
         if not self.allowed() or self.headers.get("Content-Type") != "application/json":
             self.send({"error": "not allowed"}, status=403)
