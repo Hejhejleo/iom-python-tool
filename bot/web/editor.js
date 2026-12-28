@@ -1,5 +1,5 @@
 // Making and changing a macro or a collector.
-import { add, api, app, attempt, button, confirm, dialog, h, list, pic, scrollTo, sentence, toast } from './ui.js';
+import { add, api, app, attempt, button, confirm, dialog, either, h, list, pic, scrollTo, sentence, toast } from './ui.js';
 import { choose, lastSection } from './choose.js';
 import { suggest } from './icons.js';
 import { Phone } from './phone.js';
@@ -47,6 +47,14 @@ export function editor(page, options) {
   const group = () => {
     const screen = list(data.when)[0] ?? list(app.state.items.find((i) => i.name === data.under)?.data?.screen)[0];
     return screen && !screen.startsWith('@') ? screen.split('/')[0] : lastSection();
+  };
+
+  /** Pictures the first step waits for or taps, that do not start the macro although others of them do. */
+  const missing = () => {
+    const first = data.steps?.[0];
+    const wanted = first?.if || first?.unless ? [] : list(first?.wait_for ?? first?.tap);
+    const starts = list(data.when);
+    return starts.length && starts.every((n) => wanted.includes(n)) ? wanted.filter((n) => !starts.includes(n)) : [];
   };
 
   /** Shows the pictures in target[key], and lets the user add and remove them. */
@@ -261,7 +269,10 @@ export function editor(page, options) {
       h('div.card.stack', null,
         field('Name', h('input', { type: 'text', value: name, onchange: (e) => { name = e.target.value.trim().replace(/\s+/g, '_'); draw(); } })),
         field('Its screen', slot(data, 'when', 'Click something only this screen has, such as its title', { base: 'title' }),
-          insideMenu() ? `Not needed. It only runs while ${data.under} is open.` : 'It only works while this is showing.'),
+          insideMenu() ? `Not needed. It only runs while ${data.under} is open.` : list(data.when).length > 1 ? 'It starts when any one of these is showing.' : 'It only works while this is showing.'),
+        missing().length > 0 && h('div.error.stack', { style: 'gap: 8px' },
+          h('p', null, 'Step 1 also looks for ', either(missing()), ', but the macro does not start when only that is showing.'),
+          h('div', null, button('Start on any of them', () => { put(data, 'when', [...list(data.when), ...missing()]); edited(); }))),
         field('How often', h('div.row', null, 'every', number(data, 'every', 60), 'seconds')),
         (others.length > 0 || data.under) && field('Runs inside', h('select', { value: data.under ?? '', onchange: (e) => { put(data, 'under', e.target.value); edited(); } },
           h('option', { value: '' }, 'Anywhere'), others.map((n) => h('option', { value: n }, n)))),

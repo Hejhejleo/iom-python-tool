@@ -80,9 +80,14 @@ class Followed:
         return text[:1].upper() + text[1:]
 
     def closest(self, img, wanted, step=None):
-        """Why none of these is seen: (text, marks) about the one that comes closest."""
+        """Why none of these is seen: (text, marks). With several, it tells about each of them."""
+        wanted = names(wanted)
+        if len(wanted) > 1:
+            each = [(name, *self.closest(img, name, step)) for name in wanted]
+            return ("none of them matches. " + ". ".join(f"{pretty(n)}: {why}" for n, why, _ in each),
+                    {"bad": [box for _, _, marks in each for box in marks.get("bad", [])]})
         best = None
-        for name in names(wanted):
+        for name in wanted:
             for template in self.templates.get(name, ()):
                 hit = vision.best_score(img, template)
                 limit = ((step or {}).get("threshold") or self.threshold

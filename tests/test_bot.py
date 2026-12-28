@@ -306,6 +306,19 @@ class TrialTest(FolderTest):
         end = self.run_on(self.Phone(self.after), {"wait_for": both, "timeout": 0.05}, {"tap": both})
         self.assertEqual(end, "failed")
         self.assertIn("Shop › other or Shop › claim did not appear", self.texts()[-1])
+        self.assertRegex(self.texts()[-1], "Shop › other: .*Shop › claim: ")  # about each of them
+
+    def test_one_of_several_is_enough(self):
+        """Wherever pictures can be named, one good match does it, and a bad one is no problem."""
+        self.image("shop/other", icon(RED, 5))
+        for both in (["shop/other", "shop/claim"], ["shop/claim", "shop/other"]):
+            for step in ({"tap": both}, {"tap": "shop/claim", "if": both}):
+                dev = self.Phone(self.shop, self.after)
+                self.assertEqual(self.run_on(dev, step, when=both), "done")
+                self.assertEqual(len(dev.sent), 1)
+            self.assertEqual(self.run_on(self.Phone(self.shop), {"wait_for": both}, when=both), "done")
+            self.assertEqual(self.run_on(self.Phone(self.shop), {"tap": "shop/claim", "unless": both}), "done")
+            self.assertIn("showing already", self.texts()[1])
 
     def test_asks_first(self):
         asked = []
