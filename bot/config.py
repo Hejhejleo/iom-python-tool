@@ -1,9 +1,12 @@
 """Settings. config.json is shared, config.local.json holds this machine's changes."""
 import json
 import os
+import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+# In the .exe the code is packed away, and everything of the user is next to it.
+PACKED = getattr(sys, "frozen", False)
+ROOT = Path(sys.executable if PACKED else Path(__file__).parent).resolve().parent
 FILE = ROOT / "config.json"
 LOCAL = ROOT / "config.local.json"
 

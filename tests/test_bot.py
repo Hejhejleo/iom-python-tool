@@ -883,6 +883,9 @@ class StudioTest(FolderTest):
     def saved(self, name):
         return config.read_json(macros.FOLDER / f"{name}.json")
 
+    def test_says_its_version(self):  # people are asked for it when they tell about a problem
+        self.assertRegex(self.studio.state()["version"], r"^\d+\.\d+\.\d+(-beta\.\d+)?$")
+
     def test_save_change_and_rename_a_macro(self):
         self.studio.save_macro("daily", self.data)
         self.assertFalse(self.saved("daily")["enabled"])  # new ones never start by themselves

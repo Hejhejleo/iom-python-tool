@@ -1,27 +1,44 @@
-# Obelisk Bot
+# Obelisk Bot (beta)
 
-Runs on Windows, macOS and Linux, with an emulator or a real Android phone.
+Taps for you in the mobile game Idle Obelisk Miner. You make your own macros in a window, by clicking on screenshots
+of your game: claim the freebies, stay in the event, collect ores, or anything else you can point at. No code needed.
+
+It looks at the screen of an Android emulator or phone, finds the pictures you chose, and taps them. It does not change
+the game or read its memory. Runs on Windows, and should on macOS and Linux.
+
+**Before you use it**
+- This is a hobby project, not made or approved by the makers of the game. Bots can be against the rules of a game, and
+  could cost you your account. Using it is your own risk.
+- It really taps. It has checks to keep it from spending gems, but no check is perfect: see
+  [what keeps it from tapping the wrong thing](#what-keeps-it-from-tapping-the-wrong-thing), and use **Try it** on each
+  new macro first.
+- It is a beta. Things can break or change. Use **Export** now and then to keep your macros safe.
 
 ## Install
-You need [Python](https://www.python.org/downloads/) 3.10 or newer, and an Android emulator such as MuMu,
-BlueStacks or LDPlayer. The bot uses the `adb` program that comes with it. For a real phone, also get
-[Android platform-tools](https://developer.android.com/tools/releases/platform-tools), and put its folder in your PATH.
+You need an Android emulator such as MuMu, BlueStacks or LDPlayer. The bot uses the `adb` program that comes with it.
+For a real phone, also get [Android platform-tools](https://developer.android.com/tools/releases/platform-tools), and put
+its folder in your PATH.
 
 **Windows**
-1. On GitHub press **Code**, then **Download ZIP**, and unpack it. Or use `git clone`.
-2. Double-click `start.bat`. The first time it installs what it needs, in this folder only.
-   If Windows warns about it, press **More info**, then **Run anyway**.
+1. Get `obelisk-bot-…-windows.zip` from the [newest release](https://github.com/Hejhejleo/iom-python-tool/releases).
+2. Unpack all of it, to a folder you will keep, such as one in Documents. It does not work from inside the ZIP.
+3. Double-click `ObeliskBot.exe`. Windows may warn, as it does not know this program. If you trust it, press **More info**,
+   then **Run anyway**. If you would rather not, use the Python one below, where you can read all the code.
 
-**macOS and Linux**, in the folder of the bot:
+**Windows, with Python:** get [Python](https://www.python.org/downloads/) 3.10 or newer, and `obelisk-bot-…-python.zip` from
+the same page, or use `git clone`. Then double-click `start.bat`. The first time it installs what it needs, in this
+folder only.
+
+**macOS and Linux:** the same Python and ZIP. Then, in the folder of the bot:
 
     python3 -m venv .venv
     .venv/bin/python -m pip install -r requirements.txt
     .venv/bin/python main.py
 
-**A newer version:** use `git pull`, or unpack the new ZIP over the old folder. Your macros, pictures and
+**A newer version:** close the bot and unpack the new ZIP over the old folder, or use `git pull`. Your macros, pictures and
 settings stay.
 
-There are more commands. On Windows, `.\start.bat run` and `.\start.bat check` do the same as these:
+There are more commands. On Windows, `.\start.bat run` or `.\ObeliskBot.exe run` does the same as these, and so on:
 
     python main.py          # the window
     python main.py run      # no window, Ctrl+C stops
@@ -265,6 +282,14 @@ when the emulator has several and the right one is not found.
 Images remember the screen size they were captured on and are resized to fit. On a very different
 screen, capture them again.
 
+## Found a problem?
+Tell it in [Issues](https://github.com/Hejhejleo/iom-python-tool/issues). Say what you did and what happened, and add:
+- the version, which shows when you point at **beta** at the top of the window
+- your emulator or phone, and Windows, macOS or Linux
+- the lines from **Activity** and **Details** around the problem
+
+Anyone can read it. So check that screenshots do not show your name in the game or other personal things.
+
 ## Add a guide
 A guide is a file in `guides/`, and shows up under **+ New**. `ask` holds the questions and `macro` what
 comes out, where `$name` is the answer to the question with that `key`.
@@ -288,3 +313,8 @@ Write a class in `bot/features/`, based on `Feature` in `base.py`. It shows up b
 `@detector` can be used in macros as `@its_name`.
 
     python -m unittest discover tests
+
+## License
+Copyright (C) 2026 Hejhejleo. Free software under the [GNU General Public License, version 3](LICENSE): you may use, change
+and share it, and if you share a changed version, its code must be open under the same license. It comes with no
+warranty. The Windows program also has Python, OpenCV and NumPy in it, and their licenses are in its `licenses` folder.

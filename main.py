@@ -1,7 +1,7 @@
 import argparse
 import time
 
-from bot import config
+from bot import VERSION, config
 
 
 def run_without_window():
@@ -34,6 +34,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Obelisk Bot")
     parser.add_argument("command", nargs="?", default="window", choices=COMMANDS,
                         help="window (default), run = no window, check = show what it recognises")
+    parser.add_argument("--version", action="version", version=f"Obelisk Bot {VERSION}")
     try:
         COMMANDS[parser.parse_args().command]()
     except ModuleNotFoundError as error:
@@ -41,4 +42,6 @@ if __name__ == "__main__":
             raise
         raise SystemExit(f"{error.name} is missing. Run: python -m pip install -r requirements.txt")
     except (config.ConfigError, RuntimeError) as error:
+        if config.PACKED:  # started with a double-click, so the text would be gone at once
+            input(f"{error}\n\nPress Enter to close this")
         raise SystemExit(str(error))

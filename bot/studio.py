@@ -16,7 +16,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import connection, capture, config, finder, macros, pointer, share, sizer, vision
+from . import VERSION, connection, capture, config, finder, macros, pointer, share, sizer, vision
 from .collect import Collector
 from .config import ConfigError
 from .device import Device
@@ -147,7 +147,7 @@ class Studio:
         for name, error in session.broken.items():
             items.append({"name": name, "kind": "broken", "error": error, "enabled": False,
                           "data": None, "parent": None})
-        return {"items": items, "pictures": self._pictures(), "closed": self._order()["closed"],
+        return {"version": VERSION, "items": items, "pictures": self._pictures(), "closed": self._order()["closed"],
                 "closed_labels": self._order()["labels"], "guides": self._guides(),
                 "checks": {name: (f.__doc__ or "").strip() for name, f in DETECTORS.items()}}
 

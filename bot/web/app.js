@@ -40,7 +40,7 @@ function drawTop() {
     await refresh();
   };
   top.replaceChildren(
-    h('div.row', null, h('img', { src: 'icon.svg', alt: '' }), h('b', null, 'Obelisk Bot')),
+    h('div.row', null, h('img', { src: 'icon.svg', alt: '' }), h('b', null, 'Obelisk Bot'), h('span.soft.small', { title: `Version ${app.state.version}` }, app.state.version.includes('beta') ? 'beta' : '')),
     h('nav', null, link('home', 'Bot'), link('pictures', 'Pictures')),
     h('span.grow'),
     button(device ? device.name : 'Connect', connect, device ? 'quiet' : '', { disabled: running || trying,

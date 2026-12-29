@@ -4,6 +4,7 @@ __pycache__/
 screen.png
 config.local.json
 *.zip
+/dist/
 .trash/
 .window.json
 # What you make yourself

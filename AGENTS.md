@@ -76,6 +76,13 @@ the local one.
 - When unsure, the bot does nothing and says why in the log.
 - The window listens on 127.0.0.1 only, and needs its key.
 
+## Making a release
+1. Change `VERSION` in `bot/__init__.py`, run all tests, commit and push. Only when the owner asks.
+2. `python tools/release.py --exe` makes two downloads in `dist/`: the code, and a Windows program with Python in it.
+   It needs PyInstaller. Unpack both somewhere else and start them.
+   Never zip the folder itself: it has the owner's macros, pictures and device in it.
+3. Tag it `v<version>`. On GitHub, make a release of that tag with both, as a pre-release while it is a beta.
+
 ## Changing things
 - **A new kind of step:** `STEP_KEYS` and `_step` and `words` in `macros.py`, `rehearse.py`, `trial.py`, `sentence` in `ui.js`,
   the editor, the README table, and a test.
@@ -101,5 +108,6 @@ the local one.
   is refused. In Try it, `Followed` passes its events on under the step that runs it.
 - `under` does two things: the parent must be switched on and, if it has a `screen`, be open.
 - The game ignores instant taps, so a tap is an 80 ms swipe that stays put.
+- In the .exe (`config.PACKED`), `config.ROOT` is the folder of the .exe. The code and `bot/web` are packed away in `_internal`.
 - On Windows, `adb` programs of different emulators can stop each other's server.
 - This repo is public: no screenshots of someone's account, device addresses, or personal details.
