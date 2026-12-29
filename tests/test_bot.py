@@ -1044,6 +1044,23 @@ class ShareTest(FolderTest):
         with self.assertRaises(config.ConfigError):
             self.studio.share([])
 
+    def test_export_takes_what_is_inside_a_menu(self):
+        self.studio.save_macro("event", {**self.data, "screen": "shop/title"})
+        self.studio.save_macro("shelf", {**self.data, "under": "event", "steps": [{"run": "open_shop"}]})
+        self.studio.save_macro("box", {**self.data, "under": "event"})
+        look = self.studio.share_look(["event"])
+        self.assertEqual(look["macros"], ["event", "box", "shelf", "open_shop"])
+        self.assertEqual(look["inside"], ["box", "shelf"])
+        self.assertIn("main/open", look["pictures"])
+        look = self.studio.share_look(["event"], inside=False)
+        self.assertEqual((look["macros"], look["inside"]), (["event"], ["box", "shelf"]))
+        # The other way round only the menu comes along, not everything else that is in it.
+        look = self.studio.share_look(["box"])
+        self.assertEqual((look["macros"], look["inside"]), (["box", "event"], []))
+        for inside, there in ((True, ["box", "event", "open_shop", "shelf"]), (False, ["event"])):
+            found = self.studio.import_look(self.studio.share(["event"], inside)["data"])
+            self.assertEqual(sorted(m["name"] for m in found["macros"]), there)
+
     def test_there_and_back(self):
         self.studio.switch("daily", True)
         before = {n: self.saved(n) for n in ("daily", "open_shop", "other")}

@@ -17,11 +17,13 @@ export function exportFile() {
   return dialog((close) => {
     const chosen = new Set();
     let everything = false;
+    let inside = true;
     let asked = 0;
     const along = h('div.stack.tight');
     const rows = h('div.stack.pick-list');
+    const wanted = () => ({ names: everything ? null : [...chosen], inside });
     const go = button('Export', async (e) => {
-      const file = await attempt(() => api('share', { names: everything ? null : [...chosen] }), e.currentTarget);
+      const file = await attempt(() => api('share', wanted()), e.currentTarget);
       if (!file) return;
       save(file.name, file.data);
       close();
@@ -32,10 +34,13 @@ export function exportFile() {
       const mine = asked += 1;
       go.disabled = !everything && !chosen.size;
       if (go.disabled) { along.replaceChildren(h('p.soft.small', null, 'Tick what you want in the file. The pictures it needs come along by themselves.')); return; }
-      const found = await attempt(() => api('share_look', { names: everything ? null : [...chosen] }));
+      const found = await attempt(() => api('share_look', wanted()));
       if (!found || mine !== asked) return; // something else was ticked by now
-      const more = everything ? [] : found.macros.filter((n) => !chosen.has(n));
+      const more = everything ? [] : found.macros.filter((n) => !chosen.has(n) && !found.inside.includes(n));
       along.replaceChildren(h('p.small', null, `${count(found.macros.length, 'macro')} and ${count(found.pictures.length, 'picture')}`),
+        found.inside.length ? h('label.check', null, h('input', { type: 'checkbox', checked: inside,
+          onchange: (e) => { inside = e.target.checked; tell(); } }),
+        h('span', null, `Also what is inside the menu: ${found.inside.join(', ')}`)) : '',
         more.length ? h('p.soft.small', null, `Comes along, because the others need it: ${more.join(', ')}`) : '',
         found.missing.length ? h('p.error.small', null, `Missing here, so it will not work there either: ${found.missing.join(', ')}`) : '');
     };

@@ -77,7 +77,8 @@ about what the macro does. Macros inside a menu stay with that menu, unless you 
 ## Export and import
 **Export**, at the top of the first page, puts macros in one `.zip` file: to keep safe, for another computer, or for someone
 else. Tick one macro, several, a whole label, or **Everything**. What they need comes along by itself: their pictures,
-the macros they run, the menu they are inside, and your never-tap pictures.
+the macros they run, the menu they are inside, and your never-tap pictures. If you tick a macro that opens a menu, the
+macros inside that menu come along too. There is a tick to leave them out.
 
 **Import** shows what is in such a file before it adds anything.
 - Nothing of yours changes unless you choose it. Is there another macro with the same name? Then you can keep both. For a

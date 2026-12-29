@@ -798,16 +798,22 @@ class Studio:
 
     # Export and import, see share.py
 
-    def share_look(self, names=None):
-        """What would go in an export of these macros. None: everything there is."""
-        chosen, pictures, missing = share.contents(names, dict(self._by_name()))
-        return {"macros": chosen, "pictures": pictures, "missing": missing}
+    def share_look(self, names=None, inside=True):
+        """What would go in an export of these macros. None: everything there is.
+        inside: also take the macros in the menus they open. The answer says which those are."""
+        files = dict(self._by_name())
+        within = share.inside(names or [], files)
+        chosen, pictures, missing = share.contents(names + within if names and inside else names, files)
+        needed = share.needed(names or [], files)
+        return {"macros": chosen, "pictures": pictures, "missing": missing,
+                "inside": [name for name in within if name not in needed]}
 
-    def share(self, names=None):
+    def share(self, names=None, inside=True):
         """The export itself, as a file for the page to save."""
         with self.lock:
             files = dict(self._by_name())
-            chosen, pictures, _ = share.contents(names, files)
+            within = share.inside(names, files) if names and inside else []
+            chosen, pictures, _ = share.contents(names + within if within else names, files)
             if not chosen and names is not None:
                 raise ConfigError("Choose at least one macro")
             data = share.pack(chosen, pictures, files)

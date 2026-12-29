@@ -41,6 +41,15 @@ def needed(names, files):
     return found
 
 
+def inside(names, files):
+    """The macros in the menus that these macros open, and in the menus in there."""
+    found, menus = [], set(names)
+    while more := [n for n, data in files.items() if data.get("under") in menus and n not in found]:
+        found += more
+        menus = set(more)
+    return [name for name in found if name not in names]
+
+
 def contents(names, files):
     """What goes in an export: (macros, pictures, names of what is missing). names: None for everything."""
     every = [f"{p.parent.name}/{p.stem}" for p in sorted(vision.TEMPLATES.glob("*/*.png"))]
