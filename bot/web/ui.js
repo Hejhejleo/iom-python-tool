@@ -135,6 +135,7 @@ export function sentence(step) {
     const [x1, y1, x2, y2] = step.swipe;
     const way = Math.abs(x2 - x1) > Math.abs(y2 - y1) ? (x2 > x1 ? 'left' : 'right') : (y2 > y1 ? 'up' : 'down');
     say.push(`Scroll ${way}`);
+    if (step.hold) say.push(`, holding ${step.hold} s,`);
     if (step.unless) say.push(' until ', either(step.unless), ' is showing');
   } else if (step.run) {
     say.push('Run ', h('b', null, step.run));
@@ -144,12 +145,29 @@ export function sentence(step) {
   return h('span', null, say);
 }
 
+/** How far one swipe goes: from and to which height, up and down, and how long it takes. */
+export const FAR = {
+  short: { up: [0.4, 0.75], down: [0.75, 0.45], ms: 400 },
+  long: { up: [0.35, 0.9], down: [0.75, 0.15], ms: 800 },
+  longest: { up: [0.25, 0.95], down: [0.8, 0.05], ms: 1100 }, // starts well inside the list, or it would not move
+};
+/** Which of those a step is closest to, or null if it goes sideways. */
+export function howFar({ swipe: [x1, y1, x2, y2] }) {
+  const far = Math.abs(y2 - y1);
+  return Math.abs(x2 - x1) > far ? null : far < 0.45 ? 'short' : far < 0.68 ? 'long' : 'longest';
+}
+export function setFar(step, far) {
+  const [x, y1, , y2] = step.swipe;
+  const [from, to] = FAR[far][y2 > y1 ? 'up' : 'down'];
+  Object.assign(step, { swipe: [x, from, x, to], ms: FAR[far].ms });
+}
+
 /** The steps that scroll to a picture: up to the top first, then down, so it works from anywhere. */
 export function scrollTo(place, goal) {
-  // Long, but not faster: a quick flick makes the list fly on, past what it looks for. They start well
-  // inside the list, but may end outside it.
-  const same = { if: place, unless: goal, ms: 800, wait: 0.7 };
-  return [{ swipe: [0.5, 0.35, 0.5, 0.9], repeat: 5, ...same }, { swipe: [0.5, 0.75, 0.5, 0.15], repeat: 6, ...same }];
+  // The game scrolls faster the longer the finger stays down at the end, so they hold.
+  const { up, down, ms } = FAR.longest;
+  const same = { if: place, unless: goal, ms, hold: 1, wait: 0.7 };
+  return [{ swipe: [0.5, up[0], 0.5, up[1]], repeat: 5, ...same }, { swipe: [0.5, down[0], 0.5, down[1]], repeat: 6, ...same }];
 }
 
 export function howOften(seconds) {

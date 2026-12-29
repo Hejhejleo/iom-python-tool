@@ -25,7 +25,7 @@ MACRO_KEYS = {"note", "label", "enabled", "every", "under", "when", "unless", "t
 ACTIONS = ("tap", "wait_for", "swipe", "run", "wait")
 STEP_KEYS = {"note", "tap", "wait_for", "swipe", "run", "wait", "if", "unless", "offset", "repeat",
              "optional", "pick", "not_like", "threshold", "colour", "steady", "then_see",
-             "then_gone", "timeout", "ms"}
+             "then_gone", "timeout", "ms", "hold"}
 
 PICTURE_KEYS = ("tap", "wait_for", "if", "unless", "not_like", "then_see", "then_gone")
 
@@ -140,6 +140,9 @@ class Macro(Feature):
                     raise ConfigError(f'{where}: a swipe is blind, so say where with "when" or "if"')
                 if len(step["swipe"]) != 4 or not all(0 <= n <= 1 for n in step["swipe"]):
                     raise ConfigError(f"{where}: swipe is [x1, y1, x2, y2], each 0 to 1")
+                hold = step.get("hold", 0)
+                if type(hold) not in (int, float) or not 0 <= hold <= 8:
+                    raise ConfigError(f"{where}: hold is 0 to 8 seconds")
             if "run" in step:
                 self._link(where, step["run"])
             if step.get("pick", "only") not in ("only", "best"):
@@ -329,15 +332,16 @@ class Macro(Feature):
         elif "swipe" in step:
             # Repeats until "if" or "unless" says it is far enough.
             stuck = 0
+            before = self.device.screen()
             for count in range(step.get("repeat", 1)):
-                before = self.device.screen()
                 if count and not self.applies(step, before):
                     if "if" in step and not self.sees(before, step["if"]):
                         self.log(Detail(f"{self.name}: stopped scrolling, {step['if']} went out of view"))
                     break
-                self._swipe(step)
-                moved = not same_place(before, self.device.screen(), step["swipe"])
-                stuck = 0 if moved else stuck + 1
+                self._swipe(step, before)
+                after = self.device.screen()  # also what the next swipe goes by, as nothing happens in between
+                stuck = stuck + 1 if same_place(before, after, step["swipe"]) else 0
+                before = after
                 if "unless" in step and stuck == 2:  # the game may miss one swipe
                     break  # the end of the list
         else:
@@ -454,8 +458,8 @@ class Macro(Feature):
             raise Failed(f"tapped {hit.name}, but {step['then_gone']} is still there")
         return True
 
-    def _swipe(self, step):
-        img = self.device.screen()
+    def _swipe(self, step, img):
+        """img: a screenshot from just now."""
         # "if" was checked just now. "when" may be out of date after earlier steps.
         if "if" not in step and not self.right_screen(img):
             raise Failed("not on the right screen for the swipe")
@@ -466,7 +470,7 @@ class Macro(Feature):
         x1, y1, x2, y2 = step["swipe"]
         self._count()
         self.device.swipe(int(x1 * (width - 1)), int(y1 * (height - 1)),
-                          int(x2 * (width - 1)), int(y2 * (height - 1)), step.get("ms", 400))
+                          int(x2 * (width - 1)), int(y2 * (height - 1)), step.get("ms", 400), step.get("hold", 0))
         self.device.wait(step.get("wait", 1.0))
 
     def _count(self):

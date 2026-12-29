@@ -1,5 +1,5 @@
 // Making and changing a macro or a collector.
-import { add, api, app, attempt, button, confirm, dialog, either, h, list, pic, scrollTo, sentence, toast } from './ui.js';
+import { add, api, app, attempt, button, confirm, dialog, either, h, howFar, list, pic, scrollTo, sentence, setFar, toast } from './ui.js';
 import { choose, lastSection } from './choose.js';
 import { suggest } from './icons.js';
 import { Phone } from './phone.js';
@@ -183,6 +183,11 @@ export function editor(page, options) {
         tick('Go on if it does not show up', Boolean(step.optional), (on) => put(step, 'optional', on || null)));
     } else if (step.swipe) {
       parts.push(field('Until this shows', slot(step, 'unless', 'Click what to scroll to', { base: 'label', anywhere: true })),
+        howFar(step) && field('How far', h('select', { value: howFar(step), onchange: (e) => { setFar(step, e.target.value); edited(); } },
+          h('option', { value: 'short' }, 'Short, a third of the screen'), h('option', { value: 'long' }, 'Long, over half the screen'),
+          h('option', { value: 'longest' }, 'As far as it goes'))),
+        field('Hold at the end', h('div.row', null, number(step, 'hold', 0, { max: 8, step: 0.5 }), 'seconds'),
+          'The list goes faster the longer it holds. Does it skip past what it looks for? Then hold shorter.'),
         field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'swipes')));
     } else if (step.run) {
       const others = [...new Set([step.run, ...runnable().map((i) => i.name)])];

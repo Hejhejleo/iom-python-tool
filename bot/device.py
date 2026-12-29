@@ -126,11 +126,33 @@ class Device:
         # A swipe that stays put is an 80 ms press. The game misses instant taps.
         self._input(f"tap {x},{y}", x, y, x, y, 80)
 
-    def swipe(self, x1, y1, x2, y2, ms=400):
-        self._input(f"swipe {x1},{y1} to {x2},{y2}", x1, y1, x2, y2, ms)
+    def swipe(self, x1, y1, x2, y2, ms=400, hold=0):
+        """hold: seconds the finger stays down at the end. Lists in the game go faster the longer it does."""
+        held = f", held for {hold:g} s" if hold else ""
+        self._input(f"swipe {x1},{y1} to {x2},{y2}{held}", x1, y1, x2, y2, ms, *([hold] if hold else []))
 
     def _input(self, text, *numbers):
         self.check_stop()
         self.log(Detail(text))
         display = ["-d", self.tap_display] if self.tap_display else []
+        if len(numbers) == 6:
+            if self._hold(display, *numbers):
+                return
+            *numbers, hold = numbers  # an old Android cannot hold still, but it can be slow
+            numbers[4] += int(hold * 1000)
         self._run("shell", "input", *display, "swipe", *map(str, numbers))
+
+    def _hold(self, display, x1, y1, x2, y2, ms, hold):
+        """Swipes and stays there. False if this Android cannot do that."""
+        touch = " ".join(["input", *map(str, display), "motionevent"])
+        path = [(x1 + (x2 - x1) * n // 4, y1 + (y2 - y1) * n // 4) for n in range(1, 5)]
+        # All in one command, so that the finger always comes up, also if the connection is lost halfway.
+        script = "; ".join([f"{touch} DOWN {x1} {y1}", *(f"{touch} MOVE {x} {y}" for x, y in path),
+                            f"sleep {hold:g}", f"{touch} UP {x2} {y2}"])
+        try:
+            said = self._run("shell", f"({script}) 2>&1") or b""
+        except RuntimeError as error:
+            said = str(error).encode()
+            if b"motionevent" not in said and b"sage: input" not in said:
+                raise
+        return b"nknown command" not in said and b"sage: input" not in said

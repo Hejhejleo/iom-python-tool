@@ -12,6 +12,7 @@ the event. That is enough to follow every guide.
 """
 import argparse
 import gzip
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -185,7 +186,11 @@ class Game:
             pixels = cv2.cvtColor(self.screen(), cv2.COLOR_BGR2RGBA)
             head = np.array([WIDTH, HEIGHT, 1, 0], np.uint32).tobytes()
             return gzip.compress(head + pixels.tobytes(), 1)
-        if "input" in command:
+        held = re.search(r"DOWN (\d+) (\d+);.*sleep ([\d.]+);.*UP (\d+) (\d+)", command)
+        if held:  # the list goes on for as long as the finger stays down, faster and faster
+            x1, y1, x2, y2 = (int(held[n]) for n in (1, 2, 4, 5))
+            self.touch(x1, y1, x2, y2 + int((y2 - y1) * float(held[3]) ** 2))
+        elif "input" in command:
             self.touch(*(int(n) for n in args[-5:-1]))
         return {"boot_id": serial, "pm path": "package:x", "product.model": "Pretend phone",
                 "activity activities": f"  topResumedActivity=x {GAME}/.Main"}.get(

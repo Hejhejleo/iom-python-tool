@@ -226,7 +226,8 @@ Names starting with `@` are checks written in Python.
 | `then_see`, `then_gone` | what must change after the tap, within `timeout` seconds (5) |
 | `threshold`, `colour` | matching for this step. `"colour": false` ignores colours |
 | `steady` | `false` taps things that move |
-| `ms` | how long a swipe takes (400) |
+| `ms` | how long a swipe takes (400). **How far** in the window sets it together with `swipe` |
+| `hold` | seconds the finger stays down at the end of a swipe, 0 to 8 (0). Lists in the game go faster the longer it does |
 
 `note` can hold a comment anywhere.
 

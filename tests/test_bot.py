@@ -1381,8 +1381,8 @@ class ScrollTest(FolderTest):
     def run_on(self, dev, place="shop/title"):
         same = {"if": place, "unless": "shop/claim", "wait": 0.01}
         data = {"every": 1, "when": "shop/title", "max_taps": 30, "steps": [
-            {"swipe": [0.5, 0.35, 0.5, 0.9], "repeat": 5, **same},
-            {"swipe": [0.5, 0.75, 0.5, 0.15], "repeat": 6, **same}, {"tap": "shop/claim"}]}
+            {"swipe": [0.5, 0.25, 0.5, 0.95], "repeat": 5, **same},
+            {"swipe": [0.5, 0.8, 0.5, 0.05], "repeat": 6, **same}, {"tap": "shop/claim"}]}
         path = macros.FOLDER / "scroll.json"
         path.write_text(json.dumps(data))
         macros.Macro(path, dev, {}, dev.log, {}).tick()
@@ -1394,6 +1394,44 @@ class ScrollTest(FolderTest):
             sent, _ = self.run_on(dev)
             self.assertEqual(sent[-1][:2], sent[-1][2:])  # a tap
             self.assertEqual(sum(s[3] > s[1] for s in sent), 2)  # was at the top already
+
+    def test_looks_once_for_each_swipe(self):
+        dev = self.List(4000, (self.button, 100, 3800), title=self.title)
+        looks = []
+        real = dev.screen
+        dev.screen = lambda: looks.append(len(dev.sent)) or real()
+        sent, _ = self.run_on(dev)
+        swipes = len(sent) - 1  # the last one is the tap
+        self.assertGreater(swipes, 4)
+        for n in range(3, swipes):
+            self.assertEqual(looks.count(n), 1)
+
+    def test_holds_at_the_end_of_a_swipe(self):
+        dev, sent = FakeDevice(None), []
+        dev._run = lambda *args: sent.append(args) or b""
+        dev.tap_display = "2"
+        dev.swipe(10, 800, 10, 100, 400, 1.5)
+        script = sent[0][1]
+        self.assertEqual(len(sent), 1)  # all in one, so the finger cannot stay down
+        self.assertIn("input -d 2 motionevent DOWN 10 800;", script)
+        self.assertIn("MOVE 10 100; sleep 1.5; input -d 2 motionevent UP 10 100", script)
+
+    def test_swipes_slowly_where_it_cannot_hold(self):
+        def fails(*args):
+            raise RuntimeError("adb: Error: Unknown command: motionevent")
+
+        for old in (lambda *args: b"Error: Unknown command: motionevent", fails):
+            dev, sent = FakeDevice(None), []
+            dev._run = lambda *args: old() if "motionevent" in args[1] else sent.append(args)
+            dev.swipe(10, 800, 10, 100, 400, 1.5)
+            self.assertEqual(sent, [("shell", "input", "swipe", "10", "800", "10", "100", "1900")])
+
+    def test_refuses_a_strange_hold(self):
+        for hold in (9, -1, "1; reboot", True, float("nan")):
+            path = macros.FOLDER / "bad.json"
+            path.write_text(json.dumps({"when": "shop/title", "steps": [{"swipe": [0.5, 0.8, 0.5, 0.1], "hold": hold}]}))
+            with self.assertRaises(config.ConfigError):
+                macros.Macro(path, FakeDevice(None), {}, print, {})
 
     def test_stops_at_the_end(self):
         sent, log = self.run_on(self.List(1200, title=self.title))
