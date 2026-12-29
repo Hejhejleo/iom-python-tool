@@ -1,15 +1,19 @@
 """Finds adb, and the emulator or phone, on Windows, macOS and Linux."""
 import glob
+import io
 import os
 import re
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
+import urllib.request
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from .config import ConfigError
+from .config import ROOT, ConfigError
 
 ADB_PLACES = {
     "win32": [
@@ -32,6 +36,12 @@ ADB_PLACES = {
 # Where emulators usually listen: MuMu, BlueStacks and LDPlayer, Nox, MEmu.
 PORTS = (16384, 16416, 16448, 16480, 7555, 5555, 5557, 5559, 5565, 5575, 62001, 62025, 21503)
 
+
+# Google does not let others pass adb on, so everyone gets it there. The name of the file, and about how many MB.
+GOOGLE = "https://dl.google.com/android/repository/platform-tools-latest-{}.zip"
+DOWNLOADS = {"win32": ("windows", 8), "darwin": ("darwin", 17), "linux": ("linux", 10)}
+BIGGEST = 100_000_000  # bytes, far more than it is
+OWN = ROOT / "platform-tools"  # where get_adb puts it
 
 NO_ADB = ("No emulator found on this computer, and no adb, the program that talks to phones. "
           "Install an emulator such as MuMu or BlueStacks, or Android platform-tools for a phone")
@@ -59,7 +69,39 @@ def all_adb(setting="auto"):
         place = os.path.expandvars(str(Path(place).expanduser()))
         for full in [d + place[2:] for d in drives] if place.startswith("?:") else [place]:
             found += [m for m in sorted(glob.glob(full, recursive=True)) if os.path.isfile(m)]
+    # The bot's own comes last: an emulator works best with the adb it brings along.
+    found += [str(p) for p in (OWN / "adb.exe", OWN / "adb") if p.is_file()]
     return list(dict.fromkeys(found))
+
+
+def get_adb():
+    """Downloads adb from Google, into the folder of the bot."""
+    if sys.platform not in DOWNLOADS:
+        raise ConfigError("Google has no adb for this kind of computer")
+    url = GOOGLE.format(DOWNLOADS[sys.platform][0])
+    # Unpacked next to its place, then moved there, so there is never half of it.
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".adb-") as work:
+        try:
+            with urllib.request.urlopen(url, timeout=30) as answer:
+                data = answer.read(BIGGEST + 1)
+        except OSError as error:
+            raise ConfigError(f"Could not download adb: {getattr(error, 'reason', error)}. "
+                              "Check your internet, and try again") from None
+        new = Path(work) / OWN.name
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as file:
+                if len(data) > BIGGEST or sum(i.file_size for i in file.infolist()) > 5 * BIGGEST:
+                    raise ConfigError("What came was far too big for adb, so it was thrown away")
+                file.extractall(work, [n for n in file.namelist() if n.startswith("platform-tools/")])
+        except zipfile.BadZipFile:
+            raise ConfigError("The download was damaged. Try again") from None
+        adb = new / ("adb.exe" if sys.platform == "win32" else "adb")
+        if not adb.is_file():
+            raise ConfigError("There was no adb in the download. Try again later")
+        adb.chmod(0o755)
+        call(str(adb), "version")
+        shutil.rmtree(OWN, ignore_errors=True)
+        os.replace(new, OWN)
 
 
 def find_adb(setting="auto"):

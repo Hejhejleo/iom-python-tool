@@ -1798,6 +1798,64 @@ class ConnectionTest(unittest.TestCase):
         self.assertIsNone(dev.tap_display)
 
 
+class GetAdbTest(FolderTest):
+    """Downloading adb, with a pretend Google."""
+
+    def setUp(self):
+        super().setUp()
+        self.ran, self.asked = [], []
+        self.data = self.packed({"platform-tools/adb.exe": b"new", "platform-tools/adb": b"new", "platform-tools/lib/x": b"x"})
+        for target, name, value in ((connection, "OWN", self.root / "platform-tools"), (connection, "ROOT", self.root),
+                                    (connection, "call", lambda *args, **more: self.ran.append(args) or b""),
+                                    (connection, "ADB_PLACES", {}), (connection.shutil, "which", lambda name: None),
+                                    (connection.urllib.request, "urlopen", self.answer)):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def packed(self, files):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as file:
+            for name, content in files.items():
+                file.writestr(name, content)
+        return data.getvalue()
+
+    def answer(self, url, timeout):
+        self.asked.append(url)
+        if self.data is None:
+            raise urllib.error.URLError("no internet")
+        return io.BytesIO(self.data)
+
+    def test_gets_it_once_and_finds_it(self):
+        self.assertEqual(connection.all_adb(), [])
+        app = studio.Studio()
+        app.get_adb()
+        app.get_adb()  # there is one now
+        self.assertEqual(len(self.asked), 1)
+        self.assertTrue(self.asked[0].startswith("https://dl.google.com/"))
+        self.assertTrue(connection.all_adb()[0].startswith(str(connection.OWN)))
+        self.assertEqual([p.name for p in self.root.glob(".adb-*")], [])
+
+    def test_leaves_nothing_when_it_goes_wrong(self):
+        for data, says in ((None, "internet"), (b"<html>", "damaged"), (self.packed({"else/adb.exe": b""}), "no adb")):
+            self.data = data
+            with self.assertRaisesRegex(config.ConfigError, says):
+                connection.get_adb()
+            self.assertEqual((connection.OWN.exists(), list(self.root.glob(".adb-*"))), (False, []))
+
+    def test_stays_in_its_folder(self):
+        self.data = self.packed({"platform-tools/adb.exe": b"", "platform-tools/adb": b"",
+                                 "platform-tools/../../evil": b"", "../evil": b"", "evil": b""})
+        connection.get_adb()
+        outside = [p for p in (*self.root.rglob("evil"), *self.root.parent.glob("evil")) if connection.OWN not in p.parents]
+        self.assertEqual(outside, [])
+
+    def test_only_one_at_a_time(self):
+        app = studio.Studio()
+        with app.getting, self.assertRaisesRegex(config.ConfigError, "already"):
+            app.get_adb()
+
+
 class ConnectTest(FolderTest):
     """The Connect button, with a pretend adb."""
 
@@ -1889,7 +1947,9 @@ class ConnectTest(FolderTest):
         self.assertEqual([c["serial"] for c in answer["choices"]], ["Q"])
         self.assertIsNone(self.app.pulse()["device"])
         self.adbs = []
-        self.assertIn("Install an emulator", self.app.connect()["problem"])
+        answer = self.app.connect()
+        self.assertIn("no adb", answer["problem"])
+        self.assertIn("get_adb", answer)
         with self.assertRaises(config.ConfigError):
             self.app.connect("a b; c")
 

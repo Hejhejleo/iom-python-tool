@@ -7,6 +7,8 @@ config.local.json
 /dist/
 .trash/
 .window.json
+/platform-tools/
+/.adb-*/
 # What you make yourself
 /macros/
 /templates/*

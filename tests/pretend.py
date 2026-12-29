@@ -27,7 +27,7 @@ WIDTH, HEIGHT = 720, 1560
 TOP, BOTTOM = 200, 1400  # the part of the shop that scrolls
 GAME = "com.checkbox.minershminer"
 DEVICES = {"one": {"emulator-5554": "device"}, "none": {}, "unauthorized": {"PHONE": "unauthorized"},
-           "two": {"emulator-5554": "device", "PHONE": "device"}}
+           "two": {"emulator-5554": "device", "PHONE": "device"}, "no-adb": {"emulator-5554": "device"}}
 
 # Where things are, as (left, top, width, height). In the shop: from the top of its list.
 SHOP, EVENT, CLOSE = (580, 1440, 90, 80), (590, 900, 100, 110), (420, 1440, 80, 80)
@@ -70,6 +70,7 @@ class Game:
     def __init__(self, devices="one", say=print, popups=False):
         self.popups, self.notes, self.note_at = popups, 0, time.monotonic() + 3
         self.devices, self.say = DEVICES[devices], say
+        self.adbs = [] if devices == "no-adb" else ["pretend"]
         self.where, self.scrolled, self.events = "main", 0, []
         self.tour_from = None
         self.ore, self.gold = drawing(1, (200, 90, 40), 60), drawing(1, (40, 170, 230), 60)
@@ -198,13 +199,17 @@ class Game:
                                           "activity activities") if key in command), ""),
                     "").encode()
 
+    def get_adb(self):
+        time.sleep(2)
+        self.adbs = ["pretend"]
+
     def patches(self, folder):
         """Puts the game in place of adb, and folder in place of the user's own files."""
         (folder / "macros").mkdir()
         (folder / "templates").mkdir()
         return [mock.patch.object(target, name, value) for target, name, value in (
             (connection, "call", self.adb), (device, "call", self.adb),
-            (connection, "all_adb", lambda setting="auto": ["pretend"]),
+            (connection, "all_adb", lambda setting="auto": self.adbs), (connection, "get_adb", self.get_adb),
             (connection, "listening", lambda port: False), (device.Device, "link", None),
             (vision, "TEMPLATES", folder / "templates"), (macros, "FOLDER", folder / "macros"),
             (config, "LOCAL", folder / "config.local.json"), (studio, "TRASH", folder / "trash"))]

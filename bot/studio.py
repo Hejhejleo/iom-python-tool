@@ -7,6 +7,7 @@ import binascii
 import collections
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -87,6 +88,7 @@ class Studio:
         self.lines, self.details = collections.deque(maxlen=500), collections.deque(maxlen=500)
         self.line_count = 0
         self.lock = threading.RLock()
+        self.getting = threading.Lock()  # while adb is downloading
         self.engine = Engine(self.log)
         self.shots, self.times, self.shots_id = Shots(), [], 0
         self.recorder = None
@@ -223,7 +225,10 @@ class Studio:
         data, found, states, problem = config.load(), [], {}, None
         programs = connection.all_adb(data["adb"])
         if not programs:
-            return {"problem": connection.NO_ADB, "help": []}
+            _, size = connection.DOWNLOADS.get(sys.platform, (None, None))
+            return {"problem": "There is no adb on this computer, the program that talks to emulators and phones.",
+                    "help": ["Emulator: install one, such as MuMu or BlueStacks. It brings adb along."],
+                    "get_adb": size, "phone": True}
         for adb in programs:
             try:
                 if serial and ":" in serial:
@@ -262,20 +267,30 @@ class Studio:
                            "adb": "auto" if auto and adb == auto[0] else adb})
         return {"device": Device.link, "game": chosen["game"], "in_front": in_game}
 
+    def get_adb(self):
+        """Downloads adb, if there is none."""
+        if not self.getting.acquire(blocking=False):
+            raise ConfigError("It is downloading already")
+        try:
+            if not connection.all_adb(config.load()["adb"]):
+                connection.get_adb()
+                self.log("adb is ready")
+        finally:
+            self.getting.release()
+
     @staticmethod
     def _no_device(states, problem, first=None):
         if "unauthorized" in states.values():
-            return {"problem": "The phone is waiting for your OK.", "help": [
+            return {"problem": "The phone is waiting for your OK.", "phone": True, "help": [
                 "Unlock it, and press Allow on the question about USB debugging.",
                 "No question? Pull out the cable and put it back."]}
         if states:
             return {"problem": f"Found {', '.join(states)}, but it does not answer.",
                     "help": ["Restart the emulator, or pull out the cable and put it back."]}
-        return {"problem": first or "No phone or emulator found.", "help": [
+        return {"problem": first or "No phone or emulator found.", "phone": True, "help": [
             "Emulator: start it, and wait until you see Android. Then look in its settings for "
             "ADB or Android Debug Bridge, and switch it on.",
-            "Phone: switch on USB debugging in the developer options, and use a cable that can "
-            "send files.", *([f"adb said: {problem}"] if problem else [])]}
+            "Phone: see below what to switch on, and use a cable that can send files.", *([f"adb said: {problem}"] if problem else [])]}
 
     # Running
 

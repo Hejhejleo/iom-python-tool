@@ -16,8 +16,7 @@ the game or read its memory. Runs on Windows, and should on macOS and Linux.
 
 ## Install
 You need an Android emulator such as MuMu, BlueStacks or LDPlayer. The bot uses the `adb` program that comes with it.
-For a real phone, also get [Android platform-tools](https://developer.android.com/tools/releases/platform-tools), and put
-its folder in your PATH.
+You can also use a real phone, see [Use a real phone](#use-a-real-phone).
 
 **Windows**
 1. Get `obelisk-bot-…-windows.zip` from the [newest release](https://github.com/Hejhejleo/iom-python-tool/releases).
@@ -67,6 +66,42 @@ While it runs, **Activity** shows the macro and the step it is at, and below tha
 Scroll up in a log to read, and it stands still. A button there takes you back to the newest line.
 
 **Start really taps**, everything that is switched on. So try each new macro once first.
+
+## Use a real phone
+An emulator is the easiest: no settings to change, and your phone stays free. But a phone works too, and has your
+progress in the game already. Nothing gets installed on it, and it does not need root.
+
+**1. Turn on developer mode**, once. In the phone's **Settings**, find the line below and tap it 7 times, until it says you are a
+developer. It may ask for your PIN. After that there is a new menu, **Developer options**.
+
+| Phone | Tap this 7 times | Developer options is then in |
+|---|---|---|
+| Samsung | About phone › Software information › **Build number** | Settings, at the very bottom |
+| Google Pixel | About phone › **Build number** | System |
+| Xiaomi, Redmi, POCO | About phone › **OS version** or **MIUI version** | Additional settings |
+| OnePlus, Oppo, Realme | About device › Version › **Build number** | System, or Additional settings |
+
+Other phones, or not there? Search for *build number* in Settings.
+
+**2. Switch on USB debugging** in **Developer options**.
+- Samsung, and it is grey? **Auto Blocker** stops it, under **Security and privacy**. It protects your phone, so switch it back
+  on when you are done with the bot.
+- Xiaomi, Redmi and POCO: also switch on **USB debugging (Security settings)**, or the bot cannot tap.
+
+**3. Plug it in** with a cable that can send files, and unlock it. If it asks what to use USB for, pick **Transferring files**.
+You do not need USB tethering.
+
+**4. Open the game, and press Connect** in the bot. The phone asks **Allow USB debugging?** Press **Allow**. No question? Pull
+out the cable and put it back.
+
+The bot needs `adb`, the program that talks to phones. Emulators bring it along. If there is none on your computer, the bot
+shows **Get adb**: it downloads Android platform-tools from Google, into the folder of the bot. You can also
+[get it yourself](https://developer.android.com/tools/releases/platform-tools) and put its folder in your PATH.
+
+- Not found? Try another cable. On Windows, some phones need a USB driver from their maker.
+- Keep the screen on while the bot runs. **Stay awake** in the Developer options does that.
+- USB debugging lets a computer do a lot with your phone. Only allow computers you trust, and switch it off when you do
+  not need it.
 
 ## Try it
 **Try it** runs one macro one time in the game, and tells about every step: what it saw, how alike it was,

@@ -22,7 +22,7 @@ user manual and describes the file formats: read it first.
 
 **Use the pretend game for anything in the window.** Open the address it prints. It uses a temporary
 folder, plays through the game while you record, and prints what each tap hits. `SPENDS GEMS` there is a
-bug. `--popups` shows popups. `--devices none`, `two` or `unauthorized` try Connect. It is only a drawing, so finding and clicking
+bug. `--popups` shows popups. `--devices none`, `two`, `unauthorized` or `no-adb` try Connect. It is only a drawing, so finding and clicking
 icons should also be checked on real screenshots, if the user has some.
 
 The page has no build step, so reload to see a change. Restart after changing Python. Syntax check:
@@ -108,6 +108,7 @@ the local one.
   is refused. In Try it, `Followed` passes its events on under the step that runs it.
 - `under` does two things: the parent must be switched on and, if it has a `screen`, be open.
 - The game ignores instant taps, so a tap is an 80 ms swipe that stays put.
+- adb is not in the downloads: Google does not let others pass it on. `connection.get_adb` gets it, only when the user presses the button.
 - In the .exe (`config.PACKED`), `config.ROOT` is the folder of the .exe. The code and `bot/web` are packed away in `_internal`.
 - On Windows, `adb` programs of different emulators can stop each other's server.
 - This repo is public: no screenshots of someone's account, device addresses, or personal details.
