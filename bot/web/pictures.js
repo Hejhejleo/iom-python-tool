@@ -5,6 +5,7 @@ import { addFiles, borrowed, findSizes, sameSize, unready } from './files.js';
 import { Phone } from './phone.js';
 
 let look = null; // the last answer to "what is on the screen now": {id, found}
+let chosen = null; // the section that is shown, null for all. Remembered while the window is open
 
 const usable = (p) => p.name.startsWith('never/') || uses(p.name).length > 0;
 
@@ -13,12 +14,16 @@ function about(p) {
   if (unready(p)) return h('span.small.error', null, 'Not ready yet');
   const seen = look?.id === app.pulse.shots.id && look.found.find((f) => f.name === p.name);
   if (seen) {
-    return seen.boxes.length ? h('span.small', { style: 'color: var(--good)' }, `On the screen, ${Math.round(seen.score * 100)}% alike`)
-      : h('span.small.soft', null, seen.score === null ? 'Too big for this screen' : `Not on the screen, ${Math.max(0, Math.round(seen.score * 100))}% at best`);
+    return seen.boxes.length ? h('span.small', { style: 'color: var(--good)' }, `Here, ${Math.round(seen.score * 100)}%`)
+      : h('span.small.soft', null, seen.score === null ? 'Too big' : `Not here, ${Math.max(0, Math.round(seen.score * 100))}%`);
   }
-  if (p.name.startsWith('never/')) return h('span.small.soft', null, 'Never tapped');
+  return usable(p) ? null : h('span.small.soft', null, 'Not used');
+}
+
+/** For the pointer: its full name, and what uses it. */
+function hint(p) {
   const macros = [...new Set(uses(p.name).map((u) => u.macro))];
-  return h('span.small.soft', null, macros.length ? `Used by ${macros.join(', ')}` : 'Not used');
+  return `${section(p.name)} › ${title(p.name)}\n${p.name.startsWith('never/') ? 'Never tapped' : macros.length ? `Used by ${macros.join(', ')}` : 'Not used'}`;
 }
 
 /** Opens the phone's screen to draw one box. Resolves with a saved picture's name. */
@@ -171,11 +176,13 @@ export function pictures(page, options) {
   let text = '';
   let only = 'all';
   const groups = h('div');
+  const overview = h('nav.overview', { 'aria-label': 'Sections' });
   const unfinished = h('div');
 
   const draw = () => {
     if (dragged) { waiting = draw; return; } // a new page would end the drag
     const count = app.state.pictures.filter(unready).length;
+    unfinished.hidden = !count;
     if (Number(unfinished.dataset.count ?? 0) !== count) { // keeps the button while it is busy
       unfinished.dataset.count = count;
       unfinished.replaceChildren(...(count ? [h('div.card.row.wrap', null, h('div.grow', { style: 'min-width: 280px' },
@@ -183,13 +190,17 @@ export function pictures(page, options) {
         h('p.soft.small', null, 'The bot must find out how big they are in your game. Open the screen in the game where they show, then press this. Do it again on other screens for the rest. Is one too rare to wait for? Click it below, then Same size as.')),
       button('Find their size', (e) => findSizes(e.currentTarget), 'main'))] : []));
     }
-    const shown = app.state.pictures.filter((p) => p.name.replaceAll('_', ' ').includes(text)
+    const shown = app.state.pictures.filter((p) => `${section(p.name)} ${p.name}`.toLowerCase().replaceAll('_', ' ').includes(text)
       && (only === 'all' || (only === 'unused' && !usable(p))
         || (only === 'seen' && look?.found.some((f) => f.name === p.name && f.boxes.length))));
-    const names = [...new Set(shown.map((p) => p.name.split('/')[0]))];
-    const searching = Boolean(text) || only !== 'all'; // then a closed section would hide what was found
+    const all = [...new Set(app.state.pictures.map((p) => p.name.split('/')[0]))];
+    if (!all.includes(chosen)) chosen = null;
+    drawOverview(all, shown);
+    // A search looks everywhere, whatever is chosen on the left.
+    const names = [...new Set(shown.map((p) => p.name.split('/')[0]))].filter((n) => text || !chosen || n === chosen);
+    const searching = Boolean(text) || only !== 'all' || chosen; // then a closed section would hide what was found
     const folded = (group) => !searching && app.state.closed.includes(group);
-    groups.replaceChildren(...(names.length ? names.map((group, i) => part(group, names[i + 1],
+    groups.replaceChildren(...(names.length ? names.map((group) => part(group, all[all.indexOf(group) + 1],
       shown.filter((p) => p.name.startsWith(`${group}/`)), folded(group)))
       : [h('div.card.empty', null, 'No pictures here.')]));
     const closing = names.some((group) => !folded(group));
@@ -200,33 +211,60 @@ export function pictures(page, options) {
   const foldAll = button('Close all', null, 'quiet');
   const fold = (names, closed) => attempt(async () => { await api('fold_sections', { names, closed }); await app.refresh(); });
 
+  const half = (e, el, down) => {
+    const { left, top, width, height } = el.getBoundingClientRect();
+    return (down ? e.clientY > top + height / 2 : e.clientX > left + width / 2) ? 'drop-after' : 'drop-before';
+  };
+  // Never-tap pictures and normal ones cannot turn into each other.
+  const fits = (group) => dragged.picture && dragged.picture.startsWith('never/') === (group === 'never');
+  /** Lets pictures be dropped on a section, and other sections before or after it. next: the section after it. */
+  const place = (el, group, next) => takes(el,
+    (e) => (dragged.section ? group !== 'never' && dragged.section !== group && half(e, el, true) : fits(group) && 'drop'),
+    (what, where) => (what.section
+      ? api('move_section', { name: what.section, before: where === 'drop-before' ? group : next === what.section ? null : next ?? null })
+      : api('move_picture', { name: what.picture, section: group })));
+
+  const show = (group) => { chosen = group; if (text) { text = ''; search.value = ''; } draw(); main.scrollTop = 0; };
+
+  /** The sections on the left, each with a few of its pictures. all: their names. shown: what the filter leaves. */
+  function drawOverview(all, shown) {
+    const row = (group, label, mine, examples) => {
+      const wrong = examples.filter((p) => p.error || unready(p)).length;
+      const here = look?.id === app.pulse.shots.id ? examples.filter((p) => look.found.some((f) => f.name === p.name && f.boxes.length)).length : 0;
+      return h('button.place', { type: 'button', 'aria-pressed': String(chosen === group && !text), class: mine.length ? '' : 'faded', onclick: () => show(group) },
+        h('span.examples', { 'aria-hidden': 'true' }, examples.slice(0, 4).map((p) => h('img', { src: source(p), alt: '', loading: 'lazy', draggable: 'false' }))),
+        h('span.grow', null, h('b', null, label), h('span.small.soft', null, `${mine.length} picture${mine.length === 1 ? '' : 's'}`),
+          here > 0 && h('span.small', { style: 'color: var(--good)' }, `${here} on the screen`),
+          wrong > 0 && h('span.small.error', null, `${wrong} not ready`)));
+    };
+    // One of each of the first sections stands for all of them.
+    const mixed = all.filter((n) => n !== 'never').map((n) => app.state.pictures.find((p) => p.name.startsWith(`${n}/`)));
+    overview.replaceChildren(row(null, 'All pictures', shown, mixed), ...all.map((group, i) => {
+      const inside = (p) => p.name.startsWith(`${group}/`);
+      const el = row(group, section(group), shown.filter(inside), app.state.pictures.filter(inside));
+      if (group !== 'never') drags(el, { section: group });
+      return place(el, group, all[i + 1]);
+    }));
+  }
+
   /** One section, with its pictures. next: the section after it. */
   function part(group, next, mine, closed) {
     const never = group === 'never';
-    // Never-tap pictures and normal ones cannot turn into each other.
-    const fits = () => dragged.picture && dragged.picture.startsWith('never/') === never;
-    const half = (e, el, down) => {
-      const { left, top, width, height } = el.getBoundingClientRect();
-      return (down ? e.clientY > top + height / 2 : e.clientX > left + width / 2) ? 'drop-after' : 'drop-before';
-    };
     const tile = (p, i) => {
-      const el = drags(h('button.tile', { type: 'button', onclick: () => details(p.name) },
+      const el = drags(h('button.tile', { type: 'button', title: hint(p), onclick: () => details(p.name) },
         h('div.frame', null, h('img', { src: source(p), alt: '', loading: 'lazy', draggable: 'false' })), h('b', null, title(p.name)), about(p)), { picture: p.name });
-      return takes(el, (e) => fits() && dragged.picture !== p.name && half(e, el, false), ({ picture: name }, where) => {
+      return takes(el, (e) => fits(group) && dragged.picture !== p.name && half(e, el, false), ({ picture: name }, where) => {
         const before = where === 'drop-before' ? p : mine.slice(i + 1).find((other) => other.name !== name);
         return api('move_picture', { name, section: group, before: before ? before.name.split('/')[1] : null });
       });
     };
-    const head = h('button.fold', { type: 'button', 'aria-expanded': String(!closed), title: closed ? 'Open' : 'Close', onclick: () => fold([group], !closed) },
+    const head = group === chosen && !text ? h('div.row', null, h('h2', null, section(group)), h('span.soft.small', null, String(mine.length))) : h('button.fold', { type: 'button', 'aria-expanded': String(!closed), title: closed ? 'Open' : 'Close', onclick: () => fold([group], !closed) },
       h('span.arrow', { 'aria-hidden': 'true' }, closed ? '▸' : '▾'), h('h2', null, section(group)), h('span.soft.small', null, String(mine.length)));
     if (!never) drags(head, { section: group });
     const el = h('section.part.stack', null, h('div', null, head,
       never && !closed && h('p.soft.small', null, 'The bot does not tap these or right next to them. Good for prices and "buy" buttons.')),
-    !closed && h('div.grid', null, mine.map(tile)));
-    return takes(el, (e) => (dragged.section ? !never && dragged.section !== group && half(e, el, true) : fits() && 'drop'),
-      (what, where) => (what.section
-        ? api('move_section', { name: what.section, before: where === 'drop-before' ? group : next === what.section ? null : next ?? null })
-        : api('move_picture', { name: what.picture, section: group })));
+    !closed && h('div.grid.small-tiles', null, mine.map(tile)));
+    return place(el, group, next);
   }
 
   const filter = h('div.segments', { role: 'group', 'aria-label': 'Show' });
@@ -242,23 +280,26 @@ export function pictures(page, options) {
     // The number of this screenshot arrives with the next news from the bot.
     for (let i = 0; i < 20 && app.pulse.shots.id === before; i += 1) await new Promise((done) => { setTimeout(done, 100); });
     look.id = before = app.pulse.shots.id;
+    chosen = null;
     setFilter('all');
     const count = look.found.filter((f) => f.boxes.length).length;
     toast(`${count} of ${look.found.length} pictures are on the screen${answer.game ? '' : '. The game is not in front'}`);
   }, el);
   let before = app.pulse.shots.id;
 
+  const search = h('input', { type: 'search', placeholder: 'Search pictures', 'aria-label': 'Search pictures',
+    oninput: (e) => { text = e.target.value.toLowerCase().replaceAll('_', ' '); draw(); } });
+  const main = h('div.shelf.stack', { style: 'gap: 16px' });
   setFilter('all');
   const lookButton = button('Find on the screen now', () => { before = app.pulse.shots.id; lookNow(lookButton); });
-  add(page, h('div.pictures.stack', { style: 'gap: 20px' },
-    h('div.row.wrap', null, h('div.grow', { style: 'min-width: 300px' }, h('h1', null, 'Pictures'),
-      h('p.soft', null, 'The bot recognises things in the game by these. It only taps what looks like one of them.')),
+  add(main, [
+    h('div.row.wrap', null, h('h1.grow', null, 'Pictures'),
     lookButton, button('+ Add icons', () => app.go('icons'), 'main'), button('+ From files', addFiles, '', { title: 'Icons you have as an image, for example from the wiki' }), button('+ Never tap this', async () => {
       if (await capture('Click something it must never tap', { group: 'never', base: 'no_go', many: true, anywhere: true })) toast('It will never tap that');
     })),
-    h('div.row.wrap', null, filter, foldAll, h('span.soft.small.grow', null, 'Drag pictures and sections to put them in order.'), h('input', { type: 'search', placeholder: 'Search pictures', 'aria-label': 'Search pictures',
-      oninput: (e) => { text = e.target.value.toLowerCase().replaceAll('_', ' '); draw(); } })),
-    unfinished, groups));
+    h('div.row.wrap', null, filter, foldAll, h('span.soft.small.grow', null, 'The bot recognises things in the game by these. Drag one to another place, or to a section on the left.')),
+    unfinished, groups]);
+  add(page, h('div.pictures', null, h('aside', null, search, overview), main));
   if (options.look) lookButton.click();
   return { changed: draw, pulse: (old) => watching.forEach((phone) => phone.pulse(old)) };
 }

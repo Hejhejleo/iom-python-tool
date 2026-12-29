@@ -66,6 +66,7 @@ export function drawNow() {
     nowBox.replaceChildren(h('span.soft', null, now?.text ?? (busy ? 'Looking for something to do' : 'Not running')));
     return;
   }
+  nowBox.scrollTop = 0;
   nowBox.replaceChildren(h('div.row', null, h('b.grow', null, now.macro.join(' › ')),
     now.step && h('span.soft.small', null, `Step ${now.step} of ${now.of}`)),
   h('div.small', null, now.does ? sentence(now.does) : now.text));
