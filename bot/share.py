@@ -140,7 +140,7 @@ def check_picture(name, png, info):
     fine = {"screen": lambda v: numbers(v, 2, 1, 100_000), "area": lambda v: numbers(v, 4, 0, 1),
             "threshold": lambda v: number(v, 0, 1), "offset": lambda v: numbers(v, 2, -10_000, 10_000),
             "colour": lambda v: isinstance(v, bool) or number(v, 0, 255), "blocks": lambda v: v == "screen",
-            "size": lambda v: v in ("unknown", "borrowed")}
+            "size": lambda v: v in ("unknown", "borrowed"), "kind": lambda v: v == "box"}
     if (not png.startswith(b"\x89PNG\r\n\x1a\n") or not all(0 < n <= WIDEST for n in size)
             or not all(key in fine and fine[key](value) for key, value in info.items())):
         raise ConfigError(f"{DAMAGED}: {name}")

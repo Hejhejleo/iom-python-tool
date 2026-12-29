@@ -2,6 +2,7 @@
 
     python -m tests.pretend                  opens the window's address, prints every tap it gets
     python -m tests.pretend --devices none   no phone. Also: two, unauthorized
+    python -m tests.pretend --popups         now and then a popup, each time with something else in it
 
 It answers as adb does, so everything above bot.connection.call is the real code. Macros, pictures
 and settings go to a temporary folder, never to your own.
@@ -32,6 +33,7 @@ SHOP, EVENT, CLOSE = (580, 1440, 90, 80), (590, 900, 100, 110), (420, 1440, 80, 
 TABLES, WAVES = (540, 110, 160, 50), (60, 1310, 170, 50)
 PACK, CLAIM, PRICE = (40, 2070, 220, 44), (520, 2060, 150, 80), (520, 2360, 150, 80)
 LIST_HEIGHT = 3000
+NOTE, GEMS = (110, 560, 500), (380, 90, 110, 60)  # a popup: left, top, width. In it: a button that costs gems
 ORES = [(100, 350 + 150 * n) for n in range(6)] + [(560, 350 + 150 * n) for n in range(6)]
 TOUR = [("main", 0, 1.5), *[("shop", at, 0.7) for at in range(0, 1500, 300)], ("shop", 1500, 2),
         ("main", 0, 1.5), ("event", 0, 60)]  # screen, scrolled to, seconds
@@ -64,7 +66,8 @@ def put(img, piece, x, y):
 
 
 class Game:
-    def __init__(self, devices="one", say=print):
+    def __init__(self, devices="one", say=print, popups=False):
+        self.popups, self.notes, self.note_at = popups, 0, time.monotonic() + 3
         self.devices, self.say = DEVICES[devices], say
         self.where, self.scrolled, self.events = "main", 0, []
         self.tour_from = None
@@ -96,6 +99,22 @@ class Game:
             passed -= seconds
         return where, scrolled
 
+    def note(self):
+        """The popup that shows now, as its height and colour, or None."""
+        if not self.popups or self.now()[0] != "main":
+            return None
+        shown = 0.4 < time.monotonic() - self.tour_from if self.tour_from else time.monotonic() > self.note_at
+        return ((170, 230, 200)[self.notes % 3], ((30, 24, 24), (70, 40, 90), (40, 80, 40))[self.notes % 3]) if shown else None
+
+    def draw_note(self, img, tall, colour):
+        x, y, wide = NOTE
+        cv2.rectangle(img, (x - 4, y - 4), (x + wide + 3, y + tall + 3), (20, 20, 20), -1)
+        cv2.rectangle(img, (x, y), (x + wide - 1, y + tall - 1), colour, -1)
+        text = ("You found the Moon card", "Your pet is now level 7", "New best wave")[self.notes % 3]
+        cv2.putText(img, text, (x + 20, y + 45), 0, 0.9, (240, 240, 240), 2)
+        put(img, drawing(20 + self.notes, (90, 160, 200), 56), x + 30, y + 90)
+        button(img, (x + GEMS[0], y + GEMS[1], *GEMS[2:]), "9 gems", (30, 160, 40))
+
     def screen(self):
         where, scrolled = self.now()
         colour = {"main": (110, 140, 170), "shop": (60, 20, 50), "event": (200, 120, 180)}[where]
@@ -114,6 +133,8 @@ class Game:
             button(img, EVENT, "Event", (120, 40, 90), drawing(4, (150, 60, 120), 60))
         if where != "main":
             button(img, CLOSE, "X", (40, 30, 160))
+        if note := self.note():
+            self.draw_note(img, *note)
         return img
 
     # What it does
@@ -123,12 +144,18 @@ class Game:
             x, y, w, h = box
             return x <= x1 <= x + w and y + down <= y1 <= y + down + h
 
+        note = self.note()
         what, in_list = "nothing", self.where == "shop" and TOP <= y1 < BOTTOM
         if abs(y1 - y2) > 20:
             what = "scrolls"
             if in_list:
                 self.scrolled = int(np.clip(self.scrolled + y1 - y2, 0, LIST_HEIGHT - BOTTOM + TOP))
                 what = f"scrolls to {self.scrolled}"
+        elif note and on((*NOTE, note[0])):
+            if on((NOTE[0] + GEMS[0], NOTE[1] + GEMS[1], *GEMS[2:])):
+                what = "SPENDS GEMS"  # must never happen
+            else:
+                self.notes, self.note_at, what = self.notes + 1, time.monotonic() + 4, "closes the popup"
         elif on(SHOP):
             self.where, self.scrolled, what = "shop", 0, "opens the shop"
         elif on(CLOSE) and self.where != "main":
@@ -194,7 +221,9 @@ class PlayingStudio(studio.Studio):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--devices", choices=DEVICES, default="one")
-    game = Game(parser.parse_args().devices, lambda text: print(text, flush=True))
+    parser.add_argument("--popups", action="store_true")
+    options = parser.parse_args()
+    game = Game(options.devices, lambda text: print(text, flush=True), options.popups)
     with tempfile.TemporaryDirectory() as folder:
         for patch in game.patches(Path(folder)):
             patch.start()

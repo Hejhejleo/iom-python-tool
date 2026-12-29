@@ -80,6 +80,13 @@ label.check { display: inline-flex; gap: 8px; align-items: center; cursor: point
 .says ol { margin: 0; padding-left: 20px; }
 .says li { margin: 5px 0; }
 .log { font: 12.5px/1.55 ui-monospace, Consolas, monospace; height: 420px; overflow: auto; overflow-wrap: anywhere; }
+.home .log { height: 300px; } .home .log.details { height: 190px; color: var(--soft); }
+.log { overflow-anchor: none; } /* home.js keeps the place itself */
+.log-place { position: relative; }
+.btn.newer { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); padding: 4px 12px; font-size: 13px; background: var(--accent-fill); border-color: transparent; color: #221700; font-weight: 600; box-shadow: 0 2px 8px #0006; }
+.btn.newer:hover { background: var(--accent-fill); filter: brightness(1.08); }
+.now { background: var(--raised); border-left: 4px solid var(--line); border-radius: 8px; padding: 9px 12px; min-height: 66px; display: flex; flex-direction: column; justify-content: center; gap: 4px; overflow-wrap: anywhere; }
+.now.on { border-left-color: var(--accent-fill); }
 .log time { color: var(--soft); margin-right: 8px; }
 .empty { text-align: center; padding: 40px 20px; color: var(--soft); }
 

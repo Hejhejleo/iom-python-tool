@@ -39,6 +39,7 @@ const watching = new Set();
 function details(name) {
   const p = picture(name);
   const never = name.startsWith('never/');
+  const box = p.info.kind === 'box';
   return dialog((close) => {
     const used = uses(name);
     const [group] = name.split('/');
@@ -73,6 +74,7 @@ function details(name) {
     return h('div.stack', null,
       h('div.row', null, h('h2.grow', null, `${section(name)} › ${title(name)}`), button('Cancel', () => close(), 'quiet')),
       h('div.frame.big', null, h('img', { src: source(p), alt: '' })),
+      box && h('p.soft', null, 'Any box like this counts, whatever is written in it. The bot taps an empty spot in it.'),
       p.error && h('p.error', null, p.error),
       h('div', null, h('h3', null, 'What it is for'),
         never ? h('p', null, 'The bot never taps this or right next to it, in anything it does.')
@@ -85,7 +87,7 @@ function details(name) {
         'aria-label': 'How alike it must be',
         oninput: (e) => { strict.textContent = `${e.target.value}%`; set({ threshold: e.target.value / 100 }); } }), strict),
       'Lower finds it more easily, but may mistake other things for it. Things to collect have their own setting.'),
-      !never && field('Tap beside it', h('div.row', null, beside[0], 'right', beside[1], 'down'), 'For a label under a button, for example. 0 and 0 taps the middle.'),
+      !never && !box && field('Tap beside it', h('div.row', null, beside[0], 'right', beside[1], 'down'), 'For a label under a button, for example. 0 and 0 taps the middle.'),
       h('label.check', null, h('input', { type: 'checkbox', checked: p.info.colour === false, onchange: (e) => set({ colour: e.target.checked ? false : null }) }), 'Any colour will do'),
       p.info.area && h('label.check', null, h('input', { type: 'checkbox', onchange: (e) => set({ area: e.target.checked ? null : p.info.area }) }), 'It can be anywhere on the screen, not only near where it was picked'),
       never && h('label.check', null, h('input', { type: 'checkbox', checked: p.info.blocks === 'screen',

@@ -278,7 +278,7 @@ class Followed:
             again = self.target(now, step)
             if not again or max(abs(again.x - hit.x), abs(again.y - hit.y)) > 5:
                 raise Failed(f"{hit.name} moved or went away while it waited for you")
-            bad = self.forbidden(self.no_go(now), x, y, hit.w, hit.h)
+            bad = self.blocked(now, again, x, y)
             if bad:
                 raise Failed(f"{bad} is in the way, not tapping {hit.name}")
         else:

@@ -41,7 +41,9 @@ class Session:
             after.thread.join()  # let the previous run finish its last command
         try:
             self.device.check_stop()
+            self.device.now = {"text": "Connecting"}
             self.device.connect()
+            self.device.now = None
             for feature in self.features:
                 feature.start()
             self.log("running")
@@ -65,13 +67,16 @@ class Session:
                         if not waiting:
                             self.log("waiting, the game is not the open app")
                         waiting = True
+                        self.device.now = {"text": "Waiting, the game is not the open app"}
                         self.device.wait(1)
                         break
-                    waiting = False
+                    if waiting:
+                        waiting, self.device.now = False, None
                     feature.tick()
                 except Stopped:
                     raise
                 except Exception as error:
+                    self.device.now = None
                     self.log(f"{feature.name} failed: {error}")
                     pause = 5
                 feature.next_run = time.monotonic() + pause

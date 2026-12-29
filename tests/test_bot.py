@@ -17,7 +17,8 @@ import cv2
 import numpy as np
 
 from bot import (capture, collect, config, connection, device, engine, finder, macros, pointer, rehearse,
-                 server, share, studio, trial, vision)
+                 server, shapes, share, studio, trial, vision)
+from bot.log import Detail
 from tests import pretend
 
 GREEN, RED, BLUE = (60, 180, 20), (40, 30, 170), (200, 90, 30)
@@ -1380,8 +1381,8 @@ class ScrollTest(FolderTest):
     def run_on(self, dev, place="shop/title"):
         same = {"if": place, "unless": "shop/claim", "wait": 0.01}
         data = {"every": 1, "when": "shop/title", "max_taps": 30, "steps": [
-            {"swipe": [0.5, 0.4, 0.5, 0.75], "repeat": 8, **same},
-            {"swipe": [0.5, 0.75, 0.5, 0.45], "repeat": 10, **same}, {"tap": "shop/claim"}]}
+            {"swipe": [0.5, 0.35, 0.5, 0.9], "repeat": 5, **same},
+            {"swipe": [0.5, 0.75, 0.5, 0.15], "repeat": 6, **same}, {"tap": "shop/claim"}]}
         path = macros.FOLDER / "scroll.json"
         path.write_text(json.dumps(data))
         macros.Macro(path, dev, {}, dev.log, {}).tick()
@@ -1405,6 +1406,197 @@ class ScrollTest(FolderTest):
         self.image("shop/row", icon(RED, 4))
         _, log = self.run_on(dev, "shop/row")
         self.assertIn("went out of view", log)
+
+
+class LogTest(FolderTest):
+    """What the window shows while the bot runs: the banner, the log, and the details."""
+
+    write, flow = RunTest.write, RunTest.flow
+
+    def setUp(self):
+        super().setUp()
+        self.image("main/open", icon(RED, 9))
+        self.main = screen((icon(RED, 9), 300, 300))
+        self.empty = screen((self.title, 200, 20))
+
+    def important(self, dev):
+        return [line for line in dev.lines if not isinstance(line, Detail)]
+
+    def watch(self, dev):
+        """What the banner said at each tap."""
+        shown, run = [], dev._run
+
+        def tap(*args):
+            shown.append(dev.now)
+            return run(*args)
+        dev._run = tap
+        return shown
+
+    def test_banner_and_steps(self):
+        dev = FakeDevice(self.main, self.shop, self.empty)
+        flow, shown = self.flow(dev), self.watch(dev)
+        flow.tick()
+        self.assertEqual([(n["macro"], n["step"], n["of"], n["does"]["tap"]) for n in shown],
+                         [(["flow", "open_shop"], 1, 1, "main/open"), (["flow"], 2, 2, "shop/claim")])
+        self.assertIsNone(dev.now)
+        self.assertEqual(self.important(dev), [
+            "flow: step 1 of 2, run open_shop", "open_shop: step 1 of 1, tap main/open",
+            "flow: step 2 of 2, tap shop/claim", "flow: done, 2 taps and scrolls"])
+        self.assertTrue(any("tap 124,624" in line for line in dev.lines))
+
+    def test_quiet_when_there_is_nothing_to_do(self):
+        dev = FakeDevice(self.empty)
+        path = self.write("idle", {"tap": "main/open"}, when="shop/title")
+        macros.Macro(path, dev, {}, dev.log, {}).tick()
+        self.assertEqual((self.important(dev), dev.now), ([], None))
+
+    def test_a_repeated_step_is_told_once(self):
+        dev = FakeDevice(self.main)
+        path = self.write("many", {"tap": "main/open", "repeat": 3, "wait": 0}, when="main/open")
+        macros.Macro(path, dev, {}, dev.log, {}).tick()
+        self.assertEqual(self.important(dev), ["many: step 1 of 1, tap main/open", "many: done, 3 taps and scrolls"])
+
+    def test_words(self):
+        for step, said in (({"swipe": [0.5, 0.75, 0.5, 0.15], "unless": ["a/b", "a/c"]}, "scroll down until a/b or a/c shows"),
+                           ({"swipe": [0.5, 0.35, 0.5, 0.9]}, "scroll up"), ({"swipe": [0.8, 0.5, 0.2, 0.5]}, "scroll right"),
+                           ({"wait_for": "a/b"}, "wait for a/b"), ({"wait": 2}, "pause 2 s")):
+            self.assertEqual(macros.words(step), said)
+
+    def test_a_collector_says_so_once(self):
+        ore = icon(GREEN, 3)
+        self.image("ores/a", ore)
+        dev = FakeDevice(screen((self.title, 200, 20), (ore, 100, 300)))
+        path = macros.FOLDER / "ores.json"
+        path.write_text(json.dumps({"when": "shop/title", "collect": {"area": [0, 0.1, 1, 0.9], "still": "ores/a"}}))
+        ores = collect.Collector(path, dev, {}, dev.log, {})
+        ores.tick()
+        ores.tick()
+        self.assertEqual((len(dev.sent), self.important(dev)), (2, ["ores: collecting"]))
+        # Another macro that has nothing to do here leaves the banner alone.
+        path = self.write("other", {"tap": "main/open"}, when="main/open")
+        macros.Macro(path, dev, {}, dev.log, {}).tick()
+        self.assertEqual(dev.now, {"macro": ["ores"], "text": "Collecting"})
+        dev.screens = [self.main]
+        ores.tick()
+        self.assertIsNone(dev.now)
+
+    def test_details_do_not_push_out_the_rest(self):
+        window = studio.Studio()
+        window.log("important")
+        for number in range(600):
+            window.log(Detail(number))
+        lines = window._lines_after(0)
+        self.assertEqual((len(lines), lines[0]["text"], lines[0]["detail"]), (501, "important", False))
+        self.assertEqual([line["id"] for line in lines], sorted(line["id"] for line in lines))
+        self.assertEqual(len(window._lines_after(lines[-1]["id"] - 2)), 2)
+        self.assertIsNone(window.pulse()["now"])
+
+
+class SearchedTest(unittest.TestCase):
+    """The fast way to find pictures with see-through parts gives the same as OpenCV."""
+
+    def test_same_as_opencv(self):
+        rng = np.random.default_rng(3)
+        img = cv2.resize(rng.integers(0, 255, (40, 50, 3), np.uint8), (301, 243))
+        img[:60, :80] = 50  # a plain spot
+        searched = shapes.Searched(img)
+        for size in (21, 34):
+            mask = np.zeros((size, size - 3), np.uint8)
+            cv2.circle(mask, (size // 2, size // 2), size // 3, 255, -1)
+            piece = img[100:100 + size, 150:150 + size - 3].copy()
+            piece[mask == 0] = 0
+            usual = np.nan_to_num(cv2.matchTemplate(img, piece, cv2.TM_CCOEFF_NORMED, mask=mask), nan=-1, posinf=-1, neginf=-1)
+            found = searched.match(piece, mask)
+            self.assertEqual(found.shape, usual.shape)
+            self.assertLess(np.abs(found - usual)[90:, 110:].max(), 0.001)
+            self.assertEqual(np.unravel_index(found.argmax(), found.shape), (100, 150))
+            self.assertLess(found[:20, :30].max(), 0)
+
+
+class BoxTest(FolderTest):
+    """A kind of box: a popup that is known by its shape, not by what is in it."""
+
+    BOX = (60, 300, 380, 120)
+
+    @staticmethod
+    def popup(box=BOX, colour=(30, 24, 24), text="You found it", more=()):
+        rough = np.random.default_rng(7).integers(60, 200, (900, 500, 3), np.uint8)
+        x, y, w, h = box
+        if h:
+            cv2.rectangle(rough, (x - 3, y - 3), (x + w + 2, y + h + 2), (150, 150, 150), -1)
+            cv2.rectangle(rough, (x, y), (x + w - 1, y + h - 1), colour, -1)
+            cv2.putText(rough, text, (x + 12, y + 32), 0, 0.8, (240, 240, 240), 2)
+        for piece, a, b in more:
+            rough[b:b + piece.shape[0], a:a + piece.shape[1]] = piece
+        return rough
+
+    def setUp(self):
+        super().setUp()
+        self.none = self.popup((0, 0, 0, 0))
+        # Drawn by hand, so not exact.
+        capture.save(self.popup(), (52, 290, 400, 138), "any/popup", kind="box")
+        self.kind = vision.load("any/popup")[0]
+
+    def test_whatever_is_in_it(self):
+        self.assertLess(np.abs(np.subtract(self.kind.img.shape[:2], (120, 380))).max(), 5)  # took the real edges
+        for img in (self.popup(), self.popup(colour=(90, 40, 120), text="Level 12"),
+                    self.popup((60, 260, 380, 190)), self.popup((90, 330, 330, 100), (200, 210, 220))):
+            hits = vision.find(img, self.kind)
+            self.assertEqual(len(hits), 1)
+        for img in (self.none, self.popup((60, 300, 200, 120)), self.popup((60, 700, 380, 120)),
+                    self.popup((60, 200, 380, 400))):  # none, too small, elsewhere, too tall
+            self.assertEqual(vision.find(img, self.kind), [])
+
+    def test_other_screen_size(self):
+        big = cv2.resize(self.popup(text="Something else"), None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
+        hit, = vision.find(big, self.kind)
+        self.assertLess(abs(hit.x - 500) + abs(hit.y - 720), 12)
+
+    def test_the_colour_can_count(self):
+        self.kind.info.pop("colour")
+        self.assertEqual(len(vision.find(self.popup(text="Other"), self.kind)), 1)
+        self.assertEqual(vision.find(self.popup(colour=(200, 210, 220)), self.kind), [])
+
+    def taps(self, img):
+        dev = FakeDevice(img, self.none)
+        path = macros.FOLDER / "close.json"
+        path.write_text(json.dumps({"when": "any/popup", "steps": [{"tap": "any/popup", "wait": 0}]}))
+        macros.Macro(path, dev, {}, dev.log, {}).tick()
+        self.log = "\n".join(dev.lines)
+        return dev.sent
+
+    def test_never_presses_something_in_it(self):
+        for x, y in ((226, 336), (90, 350), (360, 350)):
+            (a, b, *_), = self.taps(self.popup(more=[(icon(GREEN, 3), x, y)]))
+            self.assertTrue(60 < a < 440 and 300 < b < 420)
+            self.assertFalse(x - 5 < a < x + 53 and y - 5 < b < y + 53, (a, b, x, y))
+
+    def test_never_with_a_price_anywhere_in_it(self):
+        gem = icon(RED, 5, 24)
+        self.image("never/gem", gem)
+        for x in (70, 240, 410):
+            self.assertEqual(self.taps(self.popup(more=[(gem, x, 385)])), [], x)
+            self.assertIn("never/gem is in the way", self.log)
+
+    def test_refuses_what_is_no_box(self):
+        with self.assertRaisesRegex(config.ConfigError, "no clear box"):
+            capture.save(self.none, self.BOX, "any/other", kind="box")
+
+    def test_becomes_a_picture_again(self):
+        capture.save(self.popup(), (60, 300, 200, 60), "any/popup")
+        self.assertEqual(set(vision.load("any/popup")[0].info), {"screen", "area"})
+
+    def test_not_for_collecting(self):
+        path = macros.FOLDER / "ores.json"
+        path.write_text(json.dumps({"when": "any/popup", "collect": {"area": [0, 0, 1, 1], "still": "any/popup"}}))
+        with self.assertRaisesRegex(config.ConfigError, "cannot be collected"):
+            collect.Collector(path, None, {}, None, {})
+
+    def test_goes_along_in_an_export(self):
+        path = vision.TEMPLATES / "any/popup.png"
+        share.check_picture("any/popup", path.read_bytes(), self.kind.info)
+        with self.assertRaises(config.ConfigError):
+            share.check_picture("any/popup", path.read_bytes(), {"kind": "circle"})
 
 
 class WholeBotTest(unittest.TestCase):

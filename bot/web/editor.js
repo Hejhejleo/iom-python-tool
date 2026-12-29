@@ -75,12 +75,30 @@ export function editor(page, options) {
 
   const field = (label, control, help) => h('div.field', null, h('span', null, label), control,
     help && h('span.soft.small', null, help));
-  const number = (target, key, usual, more = {}) => h('input', { type: 'number', min: 0, step: 'any',
-    value: target[key] ?? usual, onchange: (e) => {
-      const value = parseFloat(e.target.value);
-      put(target, key, Number.isFinite(value) && value >= 0 ? value : undefined);
-      edited();
-    }, ...more });
+  const number = (target, key, usual, more = {}) => {
+    let changed = false;
+    const el = h('input', { type: 'number', min: 0, step: 'any', value: target[key] ?? usual,
+      onchange: () => {
+        const value = parseFloat(el.value);
+        put(target, key, Number.isFinite(value) && value >= 0 ? value : undefined);
+        changed = true;
+      },
+      // Drawing it all again takes this field away, and with it the arrow or button that is being pressed.
+      onblur: (e) => { if (!side.contains(e.relatedTarget)) setTimeout(() => { if (changed && el.isConnected) edited(); }); },
+      ...more });
+    return el;
+  };
+  /** A number of seconds. Its arrows go 3, 2, 1, 0.9, 0.8 and back the same way. */
+  const seconds = (target, key, usual) => {
+    let last = target[key] ?? usual;
+    const el = number(target, key, usual, { step: last > 1 ? 1 : 0.1 });
+    el.addEventListener('input', (e) => {
+      if (!e.inputType && last === 1 && +el.value > 1) el.value = 2; // an arrow, not typing: 1.1 would be next
+      last = +el.value;
+      el.step = last > 1 ? 1 : 0.1;
+    });
+    return el;
+  };
   const tick = (label, on, change) => h('label.check', null,
     h('input', { type: 'checkbox', checked: on, onchange: (e) => { change(e.target.checked); edited(); } }), label);
 
@@ -147,7 +165,7 @@ export function editor(page, options) {
       field('Then must appear', slot(step, 'then_see', 'Click what appears after the tap', { base: 'label' }),
         'If it does not, the macro stops there instead of tapping on.'),
       field('Never confuse with', slot(step, 'not_like', 'Click the look-alike', { base: 'look_alike', many: true })),
-      field('Wait after it', h('div.row', null, number(step, 'wait', 1), 'seconds')),
+      field('Wait after it', h('div.row', null, seconds(step, 'wait', 1), 'seconds')),
       tick('Go on if it is not there', Boolean(step.optional), (on) => put(step, 'optional', on || null)),
       tick('Any colour will do', step.colour === false, (on) => put(step, 'colour', on ? false : null)));
     } else if (step.wait_for) {
@@ -161,7 +179,7 @@ export function editor(page, options) {
             data.steps.splice(data.steps.indexOf(step) + 1, 0, quick({ tap: structuredClone(step.wait_for) }));
             edited();
           }, '', { title: 'Adds a step that taps the one that showed up' }))),
-        field('At most', h('div.row', null, number(step, 'timeout', 5), 'seconds')),
+        field('At most', h('div.row', null, seconds(step, 'timeout', 5), 'seconds')),
         tick('Go on if it does not show up', Boolean(step.optional), (on) => put(step, 'optional', on || null)));
     } else if (step.swipe) {
       parts.push(field('Until this shows', slot(step, 'unless', 'Click what to scroll to', { base: 'label', anywhere: true })),
@@ -171,9 +189,9 @@ export function editor(page, options) {
       parts.push(field('Which macro', h('div.row', null, h('select', { value: step.run, onchange: (e) => { step.run = e.target.value; edited(); } },
         others.map((n) => h('option', { value: n, selected: n === step.run }, n))),
       itemOf(step.run) && button('Open it', () => app.go('editor', { name: step.run }), 'quiet')), 'It does not need to be switched on.'),
-      field('Wait for its screen', h('div.row', null, 'at most', number(step, 'timeout', 5), 'seconds')),
+      field('Wait for its screen', h('div.row', null, 'at most', seconds(step, 'timeout', 5), 'seconds')),
       tick('Go on if it cannot start', Boolean(step.optional), (on) => put(step, 'optional', on || null)));
-    } else parts.push(field('Pause', h('div.row', null, number(step, 'wait', 1), 'seconds')));
+    } else parts.push(field('Pause', h('div.row', null, seconds(step, 'wait', 1), 'seconds')));
     if (step.tap || step.wait_for || step.swipe || step.run) {
       parts.push(field('Only if this shows', slot(step, 'if', 'Click what must be showing', { base: 'label' }),
         step.swipe ? 'Keeps it from scrolling on another screen.' : null));
@@ -306,7 +324,7 @@ export function editor(page, options) {
         missing().length > 0 && h('div.error.stack', { style: 'gap: 8px' },
           h('p', null, 'Step 1 also looks for ', either(missing()), ', but the macro does not start when only that is showing.'),
           h('div', null, button('Start on any of them', () => { put(data, 'when', [...list(data.when), ...missing()]); edited(); }))),
-        field('How often', h('div.row', null, 'every', number(data, 'every', 60), 'seconds')),
+        field('How often', h('div.row', null, 'every', seconds(data, 'every', 60), 'seconds')),
         (others.length > 0 || data.under) && field('Runs inside', h('select', { value: data.under ?? '', onchange: (e) => { put(data, 'under', e.target.value); edited(); } },
           h('option', { value: '' }, 'Anywhere'), others.map((n) => h('option', { value: n }, n)))),
         (data.unless || !collects) && h('details', { open: more || Boolean(data.unless || data.screen), ontoggle: (e) => { more = e.target.open; } },

@@ -146,8 +146,10 @@ export function sentence(step) {
 
 /** The steps that scroll to a picture: up to the top first, then down, so it works from anywhere. */
 export function scrollTo(place, goal) {
-  const same = { if: place, unless: goal, wait: 0.7 };
-  return [{ swipe: [0.5, 0.4, 0.5, 0.75], repeat: 8, ...same }, { swipe: [0.5, 0.75, 0.5, 0.45], repeat: 10, ...same }];
+  // Long, but not faster: a quick flick makes the list fly on, past what it looks for. They start well
+  // inside the list, but may end outside it.
+  const same = { if: place, unless: goal, ms: 800, wait: 0.7 };
+  return [{ swipe: [0.5, 0.35, 0.5, 0.9], repeat: 5, ...same }, { swipe: [0.5, 0.75, 0.5, 0.15], repeat: 6, ...same }];
 }
 
 export function howOften(seconds) {

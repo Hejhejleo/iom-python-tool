@@ -1,0 +1,17 @@
+{
+  "title": "Close popups by themselves",
+  "about": "For notes such as a found card or a new level, whatever is written in them.",
+  "name": "close_popup",
+  "record": "Press Record and wait until the popup shows up. Close it, wait a moment, and stop the recording.",
+  "ask": [
+    {"key": "popup", "name": "popup", "like": "box", "ask": "Draw a box around the whole popup", "help": "Press the mouse in one corner of it and drag to the other. It does not have to be exact."},
+    {"key": "close", "ask": "Click what closes it", "help": "Such as an X or an OK button. Does it close when you tap the popup itself? Then skip this.", "skip": "Tap the popup itself"}
+  ],
+  "macro": {
+    "every": 3, "when": "$popup",
+    "steps": [
+      {"tap": "$close", "optional": true, "wait": 0.5},
+      {"tap": "$popup", "optional": true, "wait": 0.5, "unless": "$close"}
+    ]
+  }
+}

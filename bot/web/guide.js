@@ -110,7 +110,7 @@ export function guidePage(page, options) {
     if (!q.save_as && !never) { // only the user knows what this is
       const had = new Set(app.state.pictures.map((p) => p.name));
       const base = q.kind === 'many' ? (q.key === 'falling' ? 'falling' : 'ore') : q.name || 'button';
-      const picture = await keep(shot, box, { group: part(), base, many, anywhere }, mask);
+      const picture = await keep(shot, box, { group: part(), base, many, anywhere, like: q.like ?? null }, mask);
       if (picture) await answered(q, picture, !had.has(picture));
       return;
     }
@@ -132,7 +132,7 @@ export function guidePage(page, options) {
   }
 
   function ask(q) {
-    phone.pick('Click it here', (shot, box, mask) => picked(q, shot, box, mask), [], { stay: true });
+    phone.pick(q.like === 'box' ? 'Draw a box around it here' : 'Click it here', (shot, box, mask) => picked(q, shot, box, mask), [], { stay: true });
   }
 
   const nav = (...more) => h('div.row.wrap', null, at > 0 && button('‹ Back', () => go(-1), 'quiet'), ...more);

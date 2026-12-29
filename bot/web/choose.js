@@ -46,11 +46,12 @@ const IDEAS = {
   title: ['title', 'menu name', 'tab'],
   label: ['title', 'claim button', 'claimed', 'ok button', 'popup'],
   ore: ['ore', 'gold ore', 'bauble', 'present'],
+  popup: ['popup', 'found card', 'level up', 'reward'],
   falling: ['snowflake', 'gold snowflake', 'star'],
 };
 
 /** Shows a drawn piece with advice, and saves it. Resolves with its name, or undefined. */
-export function keep(shot, box, { group, base, many = false, anywhere = false, replace = null }, mask = null) {
+export function keep(shot, box, { group, base, many = false, anywhere = false, replace = null, like = picture(replace)?.info.kind ?? null }, mask = null) {
   return dialog((close) => {
     const never = group === 'never';
     let part = group;
@@ -61,21 +62,37 @@ export function keep(shot, box, { group, base, many = false, anywhere = false, r
     const name = h('input', { type: 'text', value: suggested(base), autofocus: true, 'aria-label': 'Name', style: 'width: 100%',
       onfocus: (e) => e.target.select(), oninput: () => { own = true; } });
     const everywhere = h('input', { type: 'checkbox', checked: anywhere, onchange: () => check() });
+    let kind = like; // 'box' if only the box counts, not what is in it
+    let asked = 0;
+    const which = h('div.segments', { role: 'group', 'aria-label': 'What must look the same' });
+    const about = h('p.small.soft');
+    const choose = (value) => {
+      kind = value;
+      which.replaceChildren(...[[null, 'This exact picture'], ['box', 'Any box like this']].map(([k, text]) => h('button', { type: 'button',
+        'aria-pressed': String(k === kind), onclick: () => { choose(k); check(); } }, text)));
+      about.textContent = kind ? 'For popups and notes. What is written in it, and its colours, may change. The bot taps an empty spot in it, never a button.'
+        : 'Best is a piece that never changes: no numbers, timers or moving background.';
+    };
     const check = async () => {
+      const mine = asked += 1;
       try {
-        const { places, seen, looked, same } = await api('inspect', { shot, box, anywhere: everywhere.checked, mask });
+        const { places, seen, looked, same } = await api('inspect', { shot, box, anywhere: everywhere.checked, mask, kind });
+        if (mine !== asked) return; // something else was chosen by now
         const crowded = places.length > 1 && !many;
         advice.className = crowded ? 'small error' : 'small soft';
         advice.textContent = [
-          crowded ? `${places.length} places on this screen look like it, so the bot would not tap. Pick something more special, or make the box bigger.`
+          crowded ? `${places.length} places on this screen look like it, so the bot would not tap. ${kind ? 'Use a picture of something in it instead.' : 'Pick something more special, or make the box bigger.'}`
             : places.length > 1 ? `Found ${places.length} of these on this screen.` : 'Only one on this screen, good.',
           looked > 1 ? `Seen in ${seen} of ${looked} pictures checked.` : '',
+          kind && looked > 1 && seen === looked ? 'Is that also when the popup is not there? Then the bot would tap it all the time.' : '',
         ].join(' ');
         const have = !replace && !never && same && picture(same);
         twin.replaceChildren(...(have ? [h('div.banner', null, h('img', { src: source(have), alt: '', style: 'max-height: 40px; max-width: 90px' }),
           h('span.grow', null, `You have this already: ${section(same)} › ${title(same)}`), button('Use that one', () => close(same), 'main'))] : []));
         save.disabled = false;
       } catch (error) {
+        if (mine !== asked) return;
+        twin.replaceChildren();
         advice.className = 'small error';
         advice.textContent = error.message;
         save.disabled = true;
@@ -85,23 +102,24 @@ export function keep(shot, box, { group, base, many = false, anywhere = false, r
       const full = replace || `${part}/${tidy(name.value)}`;
       const saved = await attempt(async () => {
         if (!replace && !tidy(name.value)) throw new Error('Give it a name first');
-        await api('save_picture', { name: full, shot, box, anywhere: everywhere.checked, replace: Boolean(replace), mask });
+        await api('save_picture', { name: full, shot, box, anywhere: everywhere.checked, replace: Boolean(replace), mask, kind });
         await app.refresh();
         return true;
       }, e.currentTarget);
       if (saved) close(full);
     }, 'main');
     name.addEventListener('keydown', (e) => { if (e.key === 'Enter') save.click(); });
+    choose(never ? null : kind);
     check();
     return h('div.stack', null, h('h2', null, replace ? `Replace ${title(replace)}` : 'Save this picture'),
-      h('div.frame.big', null, piece(shot, box, undefined, mask)), advice, twin,
+      h('div.frame.big', null, piece(shot, box, undefined, mask)),
+      !never && h('div.stack.tight', null, h('span', null, 'What must look the same?'), which), about, advice, twin,
       !replace && !never && h('div.stack.tight', null, h('span', null, 'Which screen is it on?'),
         sectionPicker(part, (value) => { part = value; if (!own) name.value = suggested(base); })),
       !replace && h('label.stack.tight', null, h('span', null, 'What is it?'), name),
       !replace && IDEAS[base] && h('div.row.wrap', { style: 'gap: 6px' }, IDEAS[base].map((text) => h('button.choice.chip.idea', { type: 'button',
         onclick: () => { own = true; name.value = suggested(text); name.focus(); } }, text))),
       !never && h('label.check', null, everywhere, 'It can be anywhere on the screen'),
-      h('p.small.soft', null, 'Best is a piece that never changes: no numbers, timers or moving background.'),
       h('div.row', { style: 'justify-content: flex-end' }, button('Change the box', () => close()), save));
   });
 }

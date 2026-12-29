@@ -22,6 +22,7 @@ from .config import ConfigError
 from .device import Device
 from .engine import Engine, Session
 from .features.base import DETECTORS
+from .log import Detail
 from .record import Recorder, Shots
 from .rehearse import boxes, preview, rehearse
 from .trial import Trial
@@ -82,7 +83,8 @@ def walk(value, change):
 
 class Studio:
     def __init__(self):
-        self.lines = collections.deque(maxlen=500)
+        # Details come much faster, so they get their own room and never push out the others.
+        self.lines, self.details = collections.deque(maxlen=500), collections.deque(maxlen=500)
         self.line_count = 0
         self.lock = threading.RLock()
         self.engine = Engine(self.log)
@@ -96,8 +98,15 @@ class Studio:
     def log(self, text):
         with self.lock:
             self.line_count += 1
-            self.lines.append({"id": self.line_count, "time": time.strftime("%H:%M:%S"),
-                               "text": str(text)})
+            detail = isinstance(text, Detail)
+            (self.details if detail else self.lines).append({
+                "id": self.line_count, "time": time.strftime("%H:%M:%S"), "text": str(text), "detail": detail})
+
+    def _lines_after(self, seen):
+        """All lines with a higher id, in order."""
+        with self.lock:
+            return sorted((line for line in (*self.lines, *self.details) if line["id"] > seen),
+                          key=lambda line: line["id"])
 
     def changed(self):
         self.revision += 1
@@ -109,7 +118,9 @@ class Studio:
         """The small things that change all the time."""
         session, recorder = self.engine.session, self.recorder
         running = self.engine.running
-        return {"running": running, "stale": running and self.stale, "revision": self.revision,
+        trying = self.trial and self.trial.running
+        return {"now": self.trial.device.now if trying else session.device.now if running else None,
+                "running": running, "stale": running and self.stale, "revision": self.revision,
                 "off": [f.name for f in session.features if not f.enabled] if running else [],
                 "device": Device.link,
                 "recording": bool(recorder and recorder.running),
@@ -378,7 +389,7 @@ class Studio:
         if not len(shots):
             raise ConfigError("Take a screenshot or record first")
         height, width = shots[0].shape[:2]
-        found = finder.find(shots, times, list(vision.load_all(self.log)))
+        found = finder.find(shots, times, [t for t in vision.load_all(self.log) if not t.box])
         return {"id": number, "size": [width, height], "icons": [
             {"kind": i.kind, "shot": i.shot, "box": [int(v) for v in i.box],
              "count": i.count, "known": i.known} for i in found]}
@@ -426,7 +437,7 @@ class Studio:
         x, y, w, h = box
         for template in vision.load_all(lambda _text: None):
             area = template.info.get("area")
-            if template.name.startswith("never/") or anywhere and area:
+            if template.box or template.name.startswith("never/") or anywhere and area:
                 continue
             tall, wide = template.scaled(width, height).shape[:2]
             if not (0.75 < wide / w < 1.33 and 0.75 < tall / h < 1.33):
@@ -436,23 +447,25 @@ class Studio:
                     return template.name
         return None
 
-    def inspect(self, shot, box, anywhere=False, quick=False, mask=None):
+    def inspect(self, shot, box, anywhere=False, quick=False, mask=None, kind=None):
         """Would this piece work well as a picture? quick: only look at its own screenshot."""
         img, box = self._shot(shot), [int(n) for n in box]
-        piece, info = capture.cut(img, box, anywhere, read_mask(mask))
+        piece, info = capture.cut(img, box, anywhere, read_mask(mask), kind)
         template = vision.Template(Path("new/picture.png"), piece, info)
         others = [] if quick else range(0, len(self.shots), max(1, len(self.shots) // 12))
-        return {"places": boxes(vision.find(img, template)), "same": self._twin(img, box, anywhere),
+        return {"places": boxes(vision.find(img, template)), "same": None if kind else self._twin(img, box, anywhere),
                 "seen": sum(bool(vision.find(self.shots[i], template)) for i in others),
                 "looked": len(others)}
 
-    def save_picture(self, name, shot, box, anywhere=False, replace=False, mask=None):
+    def save_picture(self, name, shot, box, anywhere=False, replace=False, mask=None, kind=None):
         path = picture_path(name)
+        if kind not in (None, "box"):
+            raise ConfigError("Unknown kind of picture")
         with self.lock:
             if path.exists() and not replace:
                 raise ConfigError(f"There already is a picture called {name}")
             capture.save(self._shot(shot), [int(n) for n in box], name,
-                         anywhere or name.startswith("never/"), read_mask(mask))
+                         anywhere or name.startswith("never/"), read_mask(mask), kind)
             self.changed()
 
     def add_file(self, name, data):

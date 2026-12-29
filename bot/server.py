@@ -154,8 +154,7 @@ class Handler(BaseHTTPRequestHandler):
                 news, pulse = "", studio.pulse()
                 if pulse != last:
                     news, last = f"event: pulse\ndata: {json.dumps(pulse)}\n\n", pulse
-                with studio.lock:
-                    lines = [line for line in studio.lines if line["id"] > seen]
+                lines = studio._lines_after(seen)
                 if lines:
                     news += f"event: lines\ndata: {json.dumps(lines)}\n\n"
                     seen = lines[-1]["id"]

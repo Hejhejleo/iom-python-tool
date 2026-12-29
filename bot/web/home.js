@@ -5,16 +5,70 @@ import { connect } from './connect.js';
 import { askLabel, labelOf, labels } from './labels.js';
 import { exportFile, importFile } from './share.js';
 
-let logBox = null;
+let logs = [];
+let nowBox = null;
 const open = new Set(); // names of cards that show what they do
 
+/** One log. It follows the newest line, but stands still while you are scrolled up to read. */
+function makeLog(detail, label, empty) {
+  const KEEP = 500;
+  const READING = 3000; // lines to keep while someone reads, so what they look at is not taken away
+  const box = h(`div.log${detail ? '.details' : ''}`, { tabindex: 0, 'aria-label': label }, h('p.soft', null, empty));
+  const newer = button('', () => { box.scrollTop = box.scrollHeight; look(); }, 'newer', { hidden: true });
+  let last = 0;    // id of the newest line in the box
+  let unread = 0;
+  let follows = true;
+  /** Takes old lines out at the top, without moving what is on the screen. */
+  const trim = (most) => {
+    const extra = box.childElementCount - most;
+    if (extra <= 0) return;
+    const before = box.scrollHeight;
+    const at = box.scrollTop;
+    [...box.children].slice(0, extra).forEach((line) => line.remove());
+    if (!follows) box.scrollTop = at - (before - box.scrollHeight);
+  };
+  /** Is the newest line in view? */
+  const look = () => {
+    follows = box.scrollTop + box.clientHeight > box.scrollHeight - 30;
+    if (follows) { unread = 0; newer.hidden = true; }
+  };
+  box.addEventListener('scroll', look);
+  const draw = () => {
+    const lines = app.lines.filter((line) => line.detail === detail && line.id > last);
+    if (!lines.length) return;
+    look(); // the browser tells about scrolling a bit late
+    if (!last) box.replaceChildren();
+    last = lines.at(-1).id;
+    box.append(...lines.map((line) => h('div', null, h('time', null, line.time), line.text)));
+    trim(follows ? KEEP : READING);
+    if (follows) { box.scrollTop = box.scrollHeight; return; }
+    unread += lines.length;
+    newer.textContent = `↓ ${unread} new line${unread === 1 ? '' : 's'}`;
+    newer.hidden = false;
+  };
+  return { el: h('div.log-place', null, box, newer), draw };
+}
+
 export function drawLog() {
-  if (!logBox?.isConnected) return;
-  const atEnd = logBox.scrollTop + logBox.clientHeight > logBox.scrollHeight - 30;
-  logBox.replaceChildren(...(app.lines.length
-    ? app.lines.map((line) => h('div', null, h('time', null, line.time), line.text))
-    : [h('p.soft', null, 'What the bot does shows up here.')]));
-  if (atEnd) logBox.scrollTop = logBox.scrollHeight;
+  logs.filter((log) => log.el.isConnected).forEach((log) => log.draw());
+}
+
+/** The banner with the macro and the step it is at. */
+export function drawNow() {
+  if (!nowBox?.isConnected || !app.state) return;
+  const { now, running, trial } = app.pulse;
+  const busy = running || ['running', 'asking'].includes(trial?.state);
+  const looks = JSON.stringify([now, busy, app.pulse.revision]);
+  if (nowBox.dataset.looks === looks) return;
+  nowBox.dataset.looks = looks;
+  nowBox.classList.toggle('on', Boolean(now?.macro));
+  if (!now?.macro) {
+    nowBox.replaceChildren(h('span.soft', null, now?.text ?? (busy ? 'Looking for something to do' : 'Not running')));
+    return;
+  }
+  nowBox.replaceChildren(h('div.row', null, h('b.grow', null, now.macro.join(' › ')),
+    now.step && h('span.soft.small', null, `Step ${now.step} of ${now.of}`)),
+  h('div.small', null, now.does ? sentence(now.does) : now.text));
 }
 
 async function remove(item) {
@@ -152,7 +206,8 @@ function tree(items) {
 }
 
 export function home(page) {
-  logBox = h('div.log', { tabindex: 0, 'aria-label': 'Log' });
+  logs = [makeLog(false, 'Log', 'What the bot does shows up here.'), makeLog(true, 'Details', 'Every tap shows up here.')];
+  nowBox = h('div.now');
   const top = h('section.stack');
   const draw = () => {
     if (!app.state.items.length && !app.pulse.device) {
@@ -177,11 +232,14 @@ export function home(page) {
     button('Export', exportFile, 'quiet', { title: 'Puts macros and their pictures in a file' }), button('+ New', () => make(), 'main')), ...groups());
   };
   add(page, h('div.home', null, top,
-    h('aside.stack', null, h('div.card.stack', null, h('h2', null, 'Activity'), logBox),
+    h('aside.stack', null, h('div.card.stack', null, h('h2', null, 'Activity'), nowBox, logs[0].el),
+      h('div.card.stack', null, h('div', null, h('h2', null, 'Details'),
+        h('p.soft.small', null, 'Every tap and how alike it was, to find out why something went wrong.')), logs[1].el),
       h('div.card.stack', null, h('h2', null, 'What does it recognise?'),
         h('p.soft.small', null, 'Takes one screenshot and shows which of your pictures are on it. Nothing gets tapped.'),
         button('Look at the game now', () => app.go('pictures', { look: true }))))));
   draw();
   drawLog();
+  drawNow();
   return { changed: draw, pulse: (old) => { if (String(old?.off) !== String(app.pulse.off) || old?.device?.serial !== app.pulse.device?.serial) draw(); } };
 }

@@ -12,8 +12,9 @@ import time
 import cv2
 import numpy as np
 
-from . import vision
+from . import shapes, vision
 from .config import ConfigError
+from .log import Detail
 from .macros import Macro, check_keys, names
 
 KEYS = {"area", "still", "falling", "still_threshold", "falling_threshold", "fall_speed",
@@ -74,11 +75,12 @@ class Spinning:
         small = cv2.resize(img[top:bottom, left:right], None, fx=self.shrink, fy=self.shrink,
                            interpolation=cv2.INTER_AREA)
         hits = []
+        searched = shapes.Searched(small)
         for patch, shape, least in self.patches:
             h, w = patch.shape[:2]
             if small.shape[0] < h or small.shape[1] < w:
                 continue
-            result = vision.match(small, patch, shape)
+            result = vision.match(small, patch) if shape is None else searched.match(patch, shape)
             for _ in range(vision.MAX_HITS):
                 _, score, _, (x, y) = cv2.minMaxLoc(result)
                 if score < max(threshold, least):
@@ -108,12 +110,15 @@ class Collector(Macro):
         if not (self.still or falling):
             raise ConfigError(f"{self.name}: nothing to collect yet")
         self._load(self.name, self.when + self.unless + self.menu + self.still + falling)
+        if any(t.box for name in self.still + falling for t in self.templates[name]):
+            raise ConfigError(f"{self.name}: a kind of box is for popups, it cannot be collected")
         self.spinning = Spinning([t for n in falling for t in self.templates[n] if t.ready])
         self.start()
 
     def start(self):
         super().start()
         self.previous, self.seen_at, self.turn, self.busy = [], 0, 0, 0
+        self.collecting = False
 
     def box(self, img):
         height, width = img.shape[:2]
@@ -127,7 +132,7 @@ class Collector(Macro):
         threshold = self.collect.get("still_threshold", 0.75)
         for name in self.still:
             for template in self.templates[name]:
-                for hit in vision.find(img, template, threshold, quick=True):
+                for hit in vision.find(img, template, threshold, quick=True, within=(left, top, right, bottom)):
                     if left <= hit.x < right and top <= hit.y < bottom:
                         same = next((f for f in found if f.near(hit)), None)
                         if same is None:
@@ -161,19 +166,30 @@ class Collector(Macro):
         img = self.device.screen()
         if not self.right_screen(img):
             self.previous = []
+            if self.collecting:
+                self.collecting, self.device.now = False, None
             return
+        self._show(text="Collecting")
+        if not self.collecting:
+            self.collecting = True
+            self.log(f"{self.name}: collecting")
         left, top, right, bottom = self.box(img)
-        no_go = self.no_go(img)
+        no_go = None
+
         def allowed(x, y, w, h):
-            return (left <= x < right and top <= y < bottom
-                    and not self.forbidden(no_go, x, y, w, h))
+            nonlocal no_go
+            if not (left <= x < right and top <= y < bottom):
+                return False
+            if no_go is None:  # it takes a while, so only if there is something to tap
+                no_go = self.no_go(img)
+            return not self.forbidden(no_go, x, y, w, h)
 
         for x, y, side, fall in self.falling_ones(img, now):
             # It kept falling while the screenshot was made and searched.
             late = time.monotonic() - now
             x, y = int(x + side * late), int(y + fall * late)
             if allowed(x, y, 0, 0):
-                self.log(f"{self.name}: falling, {fall:.0f} px/s")
+                self.log(Detail(f"{self.name}: falling, {fall:.0f} px/s"))
                 self.device.tap(x, y)
 
         # Something may be falling: look again right away, but do not forget the rest.
@@ -186,6 +202,6 @@ class Collector(Macro):
         count = min(len(ores), self.collect.get("taps_per_look", 4))
         for number in range(count):
             hit = ores[(self.turn + number) % len(ores)]
-            self.log(f"{self.name}: {hit.name}")
+            self.log(Detail(f"{self.name}: {hit.name}"))
             self.device.tap(hit.x, hit.y)
         self.turn = (self.turn + count) % len(ores) if ores else 0

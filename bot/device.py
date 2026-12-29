@@ -11,6 +11,7 @@ import numpy as np
 
 from .config import ConfigError
 from .connection import call, describe, find_adb, find_device
+from .log import Detail
 
 
 class Stopped(Exception):
@@ -18,6 +19,7 @@ class Stopped(Exception):
 
 
 class Device:
+    now = None   # what the bot does with it at this moment, for the window. See Macro._show
     link = None  # the device that was reached last, for the window: {"serial", "name"}
 
     def __init__(self, data, log=print):
@@ -97,7 +99,7 @@ class Device:
                 return self._fast_screen()
             except (RuntimeError, OSError, EOFError, ValueError, zlib.error, struct.error):
                 self.fast = False
-                self.log("fast screenshots do not work here, using the slower kind")
+                self.log(Detail("fast screenshots do not work here, using the slower kind"))
         display = ["-d", self.shot_display] if self.shot_display else []
         data = self._run("exec-out", "screencap", *display, "-p")
         start = data.find(b"\x89PNG")  # skip any warning text in front
@@ -129,6 +131,6 @@ class Device:
 
     def _input(self, text, *numbers):
         self.check_stop()
-        self.log(text)
+        self.log(Detail(text))
         display = ["-d", self.tap_display] if self.tap_display else []
         self._run("shell", "input", *display, "swipe", *map(str, numbers))

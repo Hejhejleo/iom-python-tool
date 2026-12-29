@@ -7,6 +7,8 @@ have any shape. Next to it may sit <name>.json:
   threshold  how alike the shape must be, 0..1 (default 0.9)
   colour     how far the colours may be off, 0..255 (default 30, false = any)
   offset     [x, y] from the image to where to tap, in pixels of this image
+  kind       "box": not this image, but any box like it, with the same place and about the same size.
+             What is in it does not count. See panels.py
   size       for an image from a file: "unknown" until its size in the game is known, it matches
              nothing yet. "borrowed" if the size was taken from another picture, so it is not exact
 """
@@ -16,11 +18,13 @@ from fnmatch import fnmatch
 import cv2
 import numpy as np
 
+from . import panels, shapes
 from .config import ROOT, ConfigError, read_json
 
 TEMPLATES = ROOT / "templates"
-KEYS = {"screen", "area", "threshold", "colour", "offset", "blocks", "size"}
+KEYS = {"screen", "area", "threshold", "colour", "offset", "blocks", "size", "kind"}
 MAX_HITS = 20
+cv2.setNumThreads(2)  # with more it is hardly faster, but takes far more of the computer
 AROUND = (1, 0.97, 1.03, 0.94, 1.06)  # sizes to try if it is not known exactly
 
 
@@ -32,6 +36,7 @@ class Hit:
     w: int
     h: int
     score: float
+    empty: tuple = None  # for a box: a spot in it where nothing is
 
     def near(self, other):
         return (abs(self.x - other.x) <= max(self.w, other.w) // 2
@@ -53,13 +58,18 @@ class Template:
         if img.ndim != 3 or img.shape[2] != 4 or img.dtype != np.uint8:
             img = cv2.imdecode(data, cv2.IMREAD_COLOR)
         self.img, self.mask = split(img)
-        if too_plain(self.img, self.mask):
-            raise ConfigError(f"{self.name}.png is one flat colour, so it would match anywhere")
         info = path.with_suffix(".json")
         self.info = read_json(info) if info.exists() else {}
+        if not self.box and too_plain(self.img, self.mask):
+            raise ConfigError(f"{self.name}.png is one flat colour, so it would match anywhere")
         unknown = set(self.info) - KEYS
         if unknown:
             raise ConfigError(f"{self.name}.json: unknown {', '.join(sorted(unknown))}")
+
+    @property
+    def box(self):
+        """Is it a kind of box, whatever is in it?"""
+        return self.info.get("kind") == "box"
 
     @property
     def ready(self):
@@ -104,10 +114,9 @@ def fit(mask, img):
 
 def match(img, small, mask=None):
     """How alike every place in img is, -1 to 1. Only looks at the mask, if there is one."""
-    result = cv2.matchTemplate(img, small, cv2.TM_CCOEFF_NORMED, mask=mask)
-    result = np.nan_to_num(result, nan=-1, posinf=-1, neginf=-1)
-    result[result > 1.01] = -1  # flat places give nonsense when there is a mask
-    return result
+    if mask is not None:
+        return shapes.Searched(img).match(small, mask)
+    return np.nan_to_num(cv2.matchTemplate(img, small, cv2.TM_CCOEFF_NORMED), nan=-1, posinf=-1, neginf=-1)
 
 
 def colour_off(piece, small, mask=None):
@@ -137,22 +146,31 @@ def load(pattern):
     return [Template(f) for f in files if fnmatch(f"{group}/{f.stem}", pattern)]
 
 
-def find(img, template, threshold=None, colour=None, quick=False):
-    """All places where the template is, best first. quick is a few pixels less exact."""
+def find(img, template, threshold=None, colour=None, quick=False, within=None):
+    """All places where the template is, best first. quick is a few pixels less exact.
+
+    within: (left, top, right, bottom) in pixels, to find only what has its middle in there.
+    """
     if not template.ready:
         return []
-    tries = [_find(img, template, threshold, colour, quick, change)
+    if template.box:
+        return _find_boxes(img, template, threshold, colour)
+    tries = [_find(img, template, threshold, colour, quick, change, within)
              for change in (AROUND if template.borrowed else (1,))]
     return max(tries, key=lambda hits: hits[0].score if hits else -1)
 
 
-def _find(img, template, threshold, colour, quick, change):
+def _find(img, template, threshold, colour, quick, change, within):
     height, width = img.shape[:2]
     small = template.scaled(width, height, change)
     h, w = small.shape[:2]
     left, top, right, bottom = template.info.get("area", (0, 0, 1, 1))
     x0, y0 = int(left * width), int(top * height)
-    part = img[y0:int(np.ceil(bottom * height)), x0:int(np.ceil(right * width))]
+    x1, y1 = int(np.ceil(right * width)), int(np.ceil(bottom * height))
+    if within:
+        x0, y0 = max(x0, within[0] - w), max(y0, within[1] - h)
+        x1, y1 = min(x1, within[2] + w), min(y1, within[3] + h)
+    part = img[y0:max(y0, y1), x0:max(x0, x1)]
     if part.shape[0] < h or part.shape[1] < w:
         return []
     shrink = min(1, 40 / max(h, w)) if quick else 1
@@ -183,6 +201,28 @@ def _find(img, template, threshold, colour, quick, change):
                             int(w / shrink), int(h / shrink), score))
         result[max(0, y - h // 2):y + h // 2 + 1, max(0, x - w // 2):x + w // 2 + 1] = -1
     return hits
+
+
+def _find_boxes(img, template, threshold, colour):
+    height, width = img.shape[:2]
+    tall, wide = template.scaled(width, height).shape[:2]
+    left, top, right, bottom = template.info.get("area", (0, 0, 1, 1))
+    if threshold is None:
+        threshold = template.info.get("threshold", 0.9)
+    if colour is None:
+        colour = template.info.get("colour", 30)
+
+    def fits(box):
+        x, y, w, h = box
+        return (panels.WIDER[0] <= w / wide <= panels.WIDER[1]
+                and panels.TALLER[0] <= h / tall <= panels.TALLER[1]
+                and left <= (x + w / 2) / width <= right and top <= (y + h / 2) / height <= bottom)
+
+    usual = np.median(template.img.reshape(-1, 3), axis=0)
+    return [Hit(template.name, x + w // 2, y + h // 2, w, h, panel.score, panel.empty)
+            for panel in panels.find(img, game_scale(img), fits) for x, y, w, h in [panel.box]
+            if panel.score >= threshold
+            and (colour is False or np.abs(usual - panel.colour).mean() <= colour)]
 
 
 def best_score(img, template):

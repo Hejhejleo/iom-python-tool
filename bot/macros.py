@@ -17,6 +17,7 @@ import numpy as np
 from . import vision
 from .config import ROOT, ConfigError, read_json
 from .features.base import DETECTORS, Feature
+from .log import Detail
 
 FOLDER = ROOT / "macros"
 MACRO_KEYS = {"note", "label", "enabled", "every", "under", "when", "unless", "threshold",
@@ -72,7 +73,28 @@ def same_place(before, after, swipe):
     return (np.abs(parts[0].astype(int) - parts[1]).max(axis=2) > 12).mean() < 0.02
 
 
+def words(step):
+    """What a step does, in short, for the log. The window says it with pictures, see sentence in ui.js."""
+    def either(key):
+        return " or ".join(names(step[key]))
+
+    if "tap" in step:
+        return f"tap {either('tap')}"
+    if "wait_for" in step:
+        return f"wait for {either('wait_for')}"
+    if "run" in step:
+        return f"run {step['run']}"
+    if "swipe" in step:
+        x1, y1, x2, y2 = step["swipe"]
+        way = (("left" if x2 > x1 else "right") if abs(x2 - x1) > abs(y2 - y1) else
+               "up" if y2 > y1 else "down")
+        return f"scroll {way}" + (f" until {either('unless')} shows" if "unless" in step else "")
+    return f"pause {step['wait']} s"
+
+
 class Macro(Feature):
+    at = None  # the step it is at, from 0
+
     def __init__(self, path, device, settings, log, safety, callers=()):
         """callers: names of the macros that run this one as a step, so they cannot go in circles."""
         self.name, self.callers = path.stem, (*callers, path.stem)
@@ -92,6 +114,7 @@ class Macro(Feature):
         self.max_strikes = safety.get("strikes", 3)
         self.strikes = self.taps = 0
         self.others = 0   # taps by the macros it ran
+        self.announced = None  # the last step that is in the log
         self.called = {}  # name -> the macro, for "run" steps
         self.looked = None  # the last screenshot while waiting for something
         self.templates = {}
@@ -194,6 +217,8 @@ class Macro(Feature):
 
     def point(self, hit, step):
         """Where to tap for this hit. Offsets are in template pixels, so they follow its size."""
+        if hit.empty:  # what is in a box is not known, so never press anything in there
+            return hit.empty
         original = next(t for n in names(step["tap"]) for t in self.templates[n]
                         if t.name == hit.name)
         dx, dy = original.info.get("offset", step.get("offset", (0, 0)))
@@ -204,6 +229,13 @@ class Macro(Feature):
         """Every templates/never image on screen, and whether it blocks everything."""
         return [(hit, template.info.get("blocks") == "screen")
                 for template in self.never for hit in vision.find(img, template)]
+
+    def blocked(self, img, hit, x, y):
+        """Name of what forbids to tap this hit at x, y, if anything."""
+        no_go = self.no_go(img)
+        # For a box, x and y are off its middle, and nothing in all of it may be forbidden.
+        return (self.forbidden(no_go, x, y, hit.w, hit.h)
+                or hit.empty and self.forbidden(no_go, hit.x, hit.y, hit.w, hit.h))
 
     @staticmethod
     def forbidden(no_go, x, y, w, h):
@@ -224,6 +256,9 @@ class Macro(Feature):
         self.taps = self.others = 0
         try:
             self._round()
+            if self.all_taps:
+                self.log(f"{self.name}: done, " + (
+                    "1 tap" if self.all_taps == 1 else f"{self.all_taps} taps and scrolls"))
         except Done:
             pass
         except Failed as problem:
@@ -244,15 +279,35 @@ class Macro(Feature):
     def _round(self):
         if not self.right_screen(self.device.screen()):
             return
-        self._steps()
+        try:
+            self._steps()
+        finally:
+            self.device.now = None
+
+    def _show(self, **what):
+        """Tells the window what goes on. callers: the macros that run this one, and its own name."""
+        self.device.now = {"macro": list(self.callers), **what}
+
+    def _announce(self):
+        """Puts the step in the log, once."""
+        if self.announced != self.at:
+            self.announced = self.at
+            self.log(f"{self.name}: step {self.at + 1} of {len(self.steps)}, {words(self.steps[self.at])}")
 
     def _steps(self):
+        self.announced = None
         for self.at, step in enumerate(self.steps):
             self._step(step)
 
     def _step(self, step):
         if not self._applies(step):
+            self.log(Detail(f"{self.name}: step {self.at + 1} is not needed"))
             return
+        self._show(step=self.at + 1, of=len(self.steps), does=step)
+        # Many macros look every few seconds and find nothing to do. That would fill the log, so
+        # until its first tap (see _count) only the window shows what it tries.
+        if self.all_taps:
+            self._announce()
         if "tap" in step:
             if "then_see" in step:
                 return self._tap_until(step)
@@ -268,7 +323,7 @@ class Macro(Feature):
                 raise Failed(f"{' or '.join(names(step['wait_for']))} did not appear")
             if len(names(step["wait_for"])) > 1:  # say which one it was
                 seen = self.showing(self.looked, step["wait_for"])
-                self.log(f"{self.name}: {' and '.join(seen)} showed up")
+                self.log(Detail(f"{self.name}: {' and '.join(seen)} showed up"))
         elif "run" in step:
             self._run(step)
         elif "swipe" in step:
@@ -278,7 +333,7 @@ class Macro(Feature):
                 before = self.device.screen()
                 if count and not self.applies(step, before):
                     if "if" in step and not self.sees(before, step["if"]):
-                        self.log(f"{self.name}: stopped scrolling, {step['if']} went out of view")
+                        self.log(Detail(f"{self.name}: stopped scrolling, {step['if']} went out of view"))
                     break
                 self._swipe(step)
                 moved = not same_place(before, self.device.screen(), step["swipe"])
@@ -290,6 +345,7 @@ class Macro(Feature):
 
     def _nothing_to_tap(self, step):
         if step.get("optional"):
+            self.log(Detail(f"{self.name}: no {' or '.join(names(step['tap']))} to tap, so it goes on"))
             return
         if self.all_taps:  # quiet when there was nothing to do at all
             self.log(f"{self.name}: no {' or '.join(names(step['tap']))} to tap, so it ends here")
@@ -331,7 +387,7 @@ class Macro(Feature):
             if self.all_taps:
                 self.log(f"{self.name}: {other.name} cannot start here, so it ends here")
             raise Done
-        self.log(f"{self.name}: runs {other.name}")
+        self._announce()
         try:
             other.play()
         except Failed as problem:
@@ -375,7 +431,7 @@ class Macro(Feature):
             before, img = hit, self.device.screen()
             hit = self.target(img, step)
             if hit and max(abs(hit.x - before.x), abs(hit.y - before.y)) > 5:
-                self.log(f"{self.name}: {hit.name} is moving, not tapping")
+                self.log(Detail(f"{self.name}: {hit.name} is moving, not tapping"))
                 hit = None
         if not hit:
             return False
@@ -384,11 +440,11 @@ class Macro(Feature):
         height, width = img.shape[:2]
         if not (0 <= x < width and 0 <= y < height):
             raise Failed(f"{hit.name} plus its offset is off the screen")
-        bad = self.forbidden(self.no_go(img), x, y, hit.w, hit.h)
+        bad = self.blocked(img, hit, x, y)
         if bad:
             raise Failed(f"{bad} is in the way, not tapping {hit.name}")
         self._count()
-        self.log(f"{self.name}: {hit.name} ({hit.score:.2f})")
+        self.log(Detail(f"{self.name}: {hit.name} ({hit.score:.2f})"))
         self.device.tap(x, y)
         self.device.wait(step.get("wait", 1.0))
         timeout = step.get("timeout", 5)
@@ -416,6 +472,7 @@ class Macro(Feature):
     def _count(self):
         if self.taps >= self.max_taps:
             raise Failed(f"stopped at its limit of {self.max_taps} taps")
+        self._announce()
         self.taps += 1
 
     def _until(self, wanted, visible, timeout):

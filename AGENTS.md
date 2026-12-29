@@ -22,7 +22,7 @@ user manual and describes the file formats: read it first.
 
 **Use the pretend game for anything in the window.** Open the address it prints. It uses a temporary
 folder, plays through the game while you record, and prints what each tap hits. `SPENDS GEMS` there is a
-bug. `--devices none`, `two` or `unauthorized` try Connect. It is only a drawing, so finding and clicking
+bug. `--popups` shows popups. `--devices none`, `two` or `unauthorized` try Connect. It is only a drawing, so finding and clicking
 icons should also be checked on real screenshots, if the user has some.
 
 The page has no build step, so reload to see a change. Restart after changing Python. Syntax check:
@@ -35,11 +35,14 @@ The page has no build step, so reload to see a change. Restart after changing Py
 |---|---|
 | `bot/connection.py`, `device.py` | finding adb and the device; screenshots, taps |
 | `bot/vision.py` | pictures (`Template`) and finding them (`find`) |
+| `bot/shapes.py` | finds pictures with see-through parts, fast |
 | `bot/macros.py` | `Macro`: steps, menus (`screen`, `under`), and the checks before a tap |
 | `bot/collect.py` | `Collector`: a macro that keeps tapping ores and falling things |
 | `bot/engine.py` | `Session`: one run, all macros in turn on one thread |
+| `bot/log.py` | `Detail`: a line for **Details** in the window. All other lines are for **Activity** |
 | `bot/rehearse.py` | tries a macro on a recording. Must agree with what `macros.py` really does |
 | `bot/trial.py` | **Try it**: one real round of a macro, with an event for everything it does. Only listens in on `macros.py` |
+| `bot/panels.py` | finds boxes such as popups, whatever is in them: a picture with `"kind": "box"` |
 | `bot/pointer.py`, `finder.py` | the box around a click, its `outline`; finding icons in a recording |
 | `bot/sizer.py` | finds a picture from a file in a screenshot, at any size |
 | `bot/share.py` | export and import: what a macro needs, and checking a file that may come from anyone |
@@ -74,7 +77,7 @@ the local one.
 - The window listens on 127.0.0.1 only, and needs its key.
 
 ## Changing things
-- **A new kind of step:** `STEP_KEYS` and `_step` in `macros.py`, `rehearse.py`, `trial.py`, `sentence` in `ui.js`,
+- **A new kind of step:** `STEP_KEYS` and `_step` and `words` in `macros.py`, `rehearse.py`, `trial.py`, `sentence` in `ui.js`,
   the editor, the README table, and a test.
 - **A new key with pictures in a step:** also `PICTURE_KEYS` in `macros.py`, or an export leaves them out.
 - **A new setting of a picture:** `KEYS` in `vision.py`, and `check_picture` in `share.py`.
@@ -85,6 +88,9 @@ the local one.
 - Update the README when users see a difference, and this file when agents would.
 
 ## Good to know
+- What is in a `"kind": "box"` is not known, so a tap on it goes to an empty spot (`Hit.empty`), never to its middle.
+- `device.now` is what the banner in the window shows. A macro that looks and finds nothing to do must not log
+  anything important, as many look every few seconds: a step is logged from the first tap on (`Macro._announce`).
 - Pictures survive only about 5% difference in size. That is why users make their own.
 - A picture is `<screen of the game>/<what it is>`, such as `shop/claim_button`. Never name one after
   the macro or its role in it. A see-through part of the png is its mask (`Template.mask`).

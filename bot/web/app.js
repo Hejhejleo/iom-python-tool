@@ -1,6 +1,6 @@
 // Start of the page: the top bar, the news from the bot, and going from page to page.
 import { api, app, attempt, button, h } from './ui.js';
-import { home, drawLog } from './home.js';
+import { home, drawLog, drawNow } from './home.js';
 import { pictures } from './pictures.js';
 import { editor } from './editor.js';
 import { icons } from './icons.js';
@@ -64,11 +64,14 @@ function listen() {
     if (!app.state || old?.revision !== app.pulse.revision) {
       reading = reading.then(() => attempt(refresh)).then(() => { if (!view && app.state) go('home'); });
     } else drawTop();
+    drawNow();
     view?.pulse?.(old);
   });
   news.addEventListener('lines', (event) => {
     const known = app.lines.at(-1)?.id ?? 0;
-    app.lines = [...app.lines, ...JSON.parse(event.data).filter((l) => l.id > known)].slice(-500);
+    app.lines = [...app.lines, ...JSON.parse(event.data).filter((l) => l.id > known)];
+    const old = [false, true].flatMap((detail) => app.lines.filter((l) => l.detail === detail).slice(0, -500));
+    if (old.length) { const gone = new Set(old); app.lines = app.lines.filter((l) => !gone.has(l)); }
     drawLog();
   });
   let lost = null;

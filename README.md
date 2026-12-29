@@ -45,6 +45,10 @@ make stays on your computer, in `macros/` and `templates/`, and is not in git.
 The window is a page that only this computer can open. With Edge or Chrome it gets a window of its
 own, otherwise it opens in your browser. Closing it stops the bot.
 
+While it runs, **Activity** shows the macro and the step it is at, and below that what it did and what stopped it.
+**Details** has every tap and how alike the picture was, to find out why something went wrong.
+Scroll up in a log to read, and it stands still. A button there takes you back to the newest line.
+
 **Start really taps**, everything that is switched on. So try each new macro once first.
 
 ## Try it
@@ -169,6 +173,13 @@ be undone until you close the window. After that it is still in the folder `.tra
 **Find on the screen now** shows which ones the bot recognises at this moment. Something is not
 found? Replace its picture. Good pictures never change: no numbers, timers or moving background.
 
+**Popups** often have something else in them each time, such as another card or level. For those, choose
+**Any box like this** when you save the picture, and draw a box around the whole popup. Then only its shape, size
+and place count, not its text or colours. It needs a plain background. The bot taps an empty spot in it, so it does
+not press a button there, and nothing at all if there is something in it that it must never tap. The guide *Close popups
+by themselves* does all this. To do something else when a screen or popup opens, use such a picture
+as the start of any macro.
+
 **Never tap this** is for things such as prices and "buy" buttons. Macros and collectors do not tap
 on them or right next to them.
 
@@ -263,6 +274,7 @@ comes out, where `$name` is the answer to the question with that `key`.
 | `kind` | `many` pictures, an `area`, or `never` to tap. Otherwise one picture |
 | `anywhere` | it can be anywhere on the screen, such as in a list that scrolls |
 | `screen` | not asked for macros inside a menu |
+| `like` | `"box"` for popups: any box like the one that is drawn, whatever is in it |
 | `find` | offers **Find them for me** |
 | `save_as` | the picture's name, such as `shop/claim_button`. Without it the user is asked |
 | `name` | without `save_as`: what to suggest, `button`, `title` or `label` |

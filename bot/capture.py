@@ -4,30 +4,43 @@ import re
 import cv2
 import numpy as np
 
-from . import config, vision
+from . import config, panels, vision
 
 
 def valid_name(name):
     return re.fullmatch(r"[\w-]+/[\w-]+", name) is not None
 
 
-def cut(img, box, anywhere=False, mask=None):
+def cut(img, box, anywhere=False, mask=None, kind=None):
     """Returns the piece of img in box (x, y, w, h), and what to remember about it.
 
     mask: as big as the box, 255 where the thing is. The rest becomes see-through.
+    kind: "box" for any box like the one that was drawn around, whatever is in it.
     """
+    info = {}
+    if kind == "box":
+        panel = panels.at(img, vision.game_scale(img), box)
+        if panel is None or panel.score < 0.7:
+            raise config.ConfigError("The bot sees no clear box there. Draw close around the whole box, "
+                                     "with its edges. It needs a plain background, or use a picture instead")
+        box, mask, info = panel.box, None, {"kind": "box", "colour": False}
+        if panel.score < 0.95:  # something sits on its edge, so do not ask for more than that
+            info["threshold"] = round(panel.score - 0.05, 2)
     x, y, w, h = box
     height, width = img.shape[:2]
     piece = img[y:y + h, x:x + w]
-    if mask is not None:
+    if kind == "box":
+        pass
+    elif mask is not None:
         if mask.shape != piece.shape[:2]:
             raise config.ConfigError("The shape does not fit the box. Cut it out again")
         piece = np.dstack([piece, mask])
-    if (min(piece.shape[:2]) < 8 or mask is not None and np.count_nonzero(mask) < 64
+    if kind != "box" and (
+            min(piece.shape[:2]) < 8 or mask is not None and np.count_nonzero(mask) < 64
             or vision.too_plain(*vision.split(piece))):
         raise config.ConfigError("Too small or too plain to recognise. "
                                  "Pick something with more detail")
-    info = {"screen": [width, height]}
+    info["screen"] = [width, height]
     if not anywhere:
         # Allow it to sit a tenth of the screen away from here, no further.
         info["area"] = [round(max(0, x / width - 0.1), 3), round(max(0, y / height - 0.1), 3),
@@ -36,14 +49,16 @@ def cut(img, box, anywhere=False, mask=None):
     return piece, info
 
 
-def save(img, box, name, anywhere=False, mask=None):
+def save(img, box, name, anywhere=False, mask=None, kind=None):
     """Save box of img as templates/<name>.png. Replacing one keeps its other settings."""
-    piece, info = cut(img, box, anywhere, mask)
+    piece, info = cut(img, box, anywhere, mask, kind)
     path = vision.TEMPLATES / f"{name}.png"
     path.parent.mkdir(parents=True, exist_ok=True)
     side = path.with_suffix(".json")
     old = config.read_json(side) if side.exists() else {}
     kept = {k: v for k, v in old.items() if k not in ("screen", "area", "size")}
+    if old.get("kind") != kind:  # these mean something else for the other kind
+        kept = {k: v for k, v in kept.items() if k not in ("kind", "colour", "threshold", "offset")}
     if "size" in old:
         kept.pop("offset", None)  # it was in pixels of the file
     if "offset" in kept and "screen" in old:

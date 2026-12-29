@@ -138,7 +138,7 @@ def _tap(macro, step, shots, start, following=None):
                 problem = problem or result(None, False, why, index, bad=boxes(hits), ends=True)
             continue
         x, y = macro.point(hit, step)
-        blocker = macro.forbidden(macro.no_go(img), x, y, hit.w, hit.h)
+        blocker = macro.blocked(img, hit, x, y)
         if not (0 <= x < img.shape[1] and 0 <= y < img.shape[0]):
             blocker = "the edge of the screen"
         if blocker:
