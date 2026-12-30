@@ -74,6 +74,9 @@ class FolderTest(unittest.TestCase):
             patch = mock.patch.object(target, name, path)
             patch.start()
             self.addCleanup(patch.stop)
+        patch = mock.patch.object(config, "LOCAL", self.root / "config.local.json")  # never that of the user
+        patch.start()
+        self.addCleanup(patch.stop)
         self.title, self.button = icon(BLUE, 7), icon(GREEN, 1)
         self.image("shop/title", self.title)
         self.image("shop/claim", self.button)
@@ -1813,6 +1816,35 @@ class UpdateTest(FolderTest):
                     update.fetch(bad)
             self.assertFalse((self.root / "down").exists())
             self.assertTrue(update.fetch(good).is_file())
+
+    def test_updates_by_itself_only_if_wanted_and_only_once(self):
+        app = studio.Studio()
+        app.newer = {"version": "9.0.0", "page": "", "size": 1}
+        with mock.patch.object(update, "possible", return_value=True):
+            self.assertFalse(app.state()["updates"]["now"])
+            app.always_update(True)
+            self.assertTrue(app.state()["updates"]["now"])
+            with mock.patch.object(update, "fetch", side_effect=config.ConfigError("damaged")), \
+                    self.assertRaises(config.ConfigError):
+                app.update()
+            self.assertTrue(app.state()["updates"]["now"])  # the internet may be better next time
+            with mock.patch.object(update, "fetch"), mock.patch.object(update, "start"):
+                app.update()
+            self.assertFalse(app.state()["updates"]["now"])  # not again and again, if the old one comes back
+            app.newer["version"] = "9.0.1"
+            self.assertTrue(app.state()["updates"]["now"])
+            app.always_update(False)
+            self.assertFalse(app.state()["updates"]["now"])
+
+    def test_does_not_close_a_bot_that_was_started_meanwhile(self):
+        app = studio.Studio()
+        app.newer = {"version": "9.0.0", "page": "", "size": 1}
+        with mock.patch.object(update, "possible", return_value=True), mock.patch.object(update, "start") as start, \
+                mock.patch.object(update, "fetch", side_effect=lambda _newer: app.pressing.acquire()), \
+                self.assertRaisesRegex(config.ConfigError, "Stop the bot"):
+            app.update()
+        start.assert_not_called()
+        self.assertFalse(app.closing)
 
     def test_no_internet_is_no_problem(self):
         app = studio.Studio()

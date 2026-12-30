@@ -123,7 +123,8 @@ def send_tag(version):
 
 def publish(version):
     for last in (False, True):
-        if last and stage(version) == "building":  # it only started late
+        if stage(version) == "building":  # it only started late, or this was started twice
+            print(f"\nVersion {version} is on its way already")
             watch(version)
             return
         known = {run["id"] for run in builds(version)}

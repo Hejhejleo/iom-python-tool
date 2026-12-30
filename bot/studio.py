@@ -156,7 +156,7 @@ class Studio:
             items.append({"name": name, "kind": "broken", "error": error, "enabled": False,
                           "data": None, "parent": None})
         return {"version": VERSION, "newer": self.newer and {"version": self.newer["version"], "page": self.newer["page"],
-                                                         "size": self.newer["size"], "here": update.possible()},
+                                                         "size": self.newer["size"]}, "updates": self._updates(),
                 "items": items, "pictures": self._pictures(), "closed": self._order()["closed"],
                 "closed_labels": self._order()["labels"], "guides": self._guides(),
                 "checks": {name: (f.__doc__ or "").strip() for name, f in DETECTORS.items()}}
@@ -410,6 +410,9 @@ class Studio:
     def _look_for_update(self):
         """Asks GitHub once, when the window opens. No answer is fine, there is always a next time."""
         try:
+            if config.load().get("update_tried") == VERSION:
+                self.log(f"Updated to version {VERSION}")
+                config.save_local({"update_tried": None})
             if config.load().get("updates", True):
                 self.newer = update.newest()
         except (OSError, ConfigError, ValueError, KeyError, TypeError) as error:
@@ -417,16 +420,36 @@ class Studio:
         if self.newer:
             self.changed()
 
+    def _idle(self):
+        if (self.engine.running or self.recorder and self.recorder.running or self.trial and self.trial.running
+                or self.pressing.locked()):
+            raise ConfigError("Stop the bot first")
+
+    def always_update(self, on):
+        """Whether the .exe gets a newer version by itself when it opens."""
+        config.save_local({"updates": "install" if on else True})
+        self.revision += 1
+
+    def _updates(self):
+        """For the page. here: this program can replace itself. now: it should do that without asking."""
+        data = config.load()
+        always = data.get("updates") == "install"
+        return {"here": update.possible(), "always": always, "now": bool(
+            always and self.newer and update.possible() and data.get("update_tried") != self.newer["version"])}
+
     def update(self):
         """Gets the newer version and lets it take over. Only the .exe can do this."""
         if not self.newer or not update.possible():
             raise ConfigError("Get the newer version from its page")
-        if self.engine.running or self.recorder and self.recorder.running or self.trial and self.trial.running:
-            raise ConfigError("Stop the bot first")
+        self._idle()
         if not self.getting.acquire(blocking=False):
             raise ConfigError("It is downloading already")
         try:
-            update.start(update.fetch(self.newer), "update")
+            program = update.fetch(self.newer)
+            self._idle()  # that took a while
+            # If it cannot be put in place, the old one opens again. That must not go on in circles.
+            config.save_local({"update_tried": self.newer["version"]})
+            update.start(program, "update")
             self.closing = True
         finally:
             self.getting.release()

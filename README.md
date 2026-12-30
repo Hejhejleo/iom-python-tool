@@ -35,7 +35,8 @@ folder only.
     .venv/bin/python main.py
 
 **A newer version:** `ObeliskBot.exe` looks on GitHub when it opens, and says so when there is one. Press **Update** and it
-replaces itself. Your macros, pictures and settings stay. Did you change `config.json` or a guide by hand? Your old one is then
+replaces itself. Tick **Always update by itself**, and it does so without asking when it opens. To change that later, press
+the small word **beta** at the top. Your macros, pictures and settings stay. Did you change `config.json` or a guide by hand? Your old one is then
 in the folder `before-update`. With Python, unpack the new ZIP over the old folder, or use `git pull`. Up to 0.1.0-beta.2 the
 .exe cannot do this yet, so also unpack the ZIP by hand there.
 

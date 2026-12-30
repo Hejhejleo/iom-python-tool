@@ -82,6 +82,7 @@ the local one.
 The owner double-clicks `publish.bat` (`tools/publish.py`), which does all of this after asking, and watches GitHub until it is
 out. After any failure, start it again: it goes on from there, with the same version. By hand:
 1. Change `VERSION` in `bot/__init__.py`, run all tests, commit and push. Only when the owner asks.
+   A version that is not good yet also reaches the people who ticked **Always update by itself**, without a question.
 2. Push the tag `v<version>`, after and not together with the code: the first time, GitHub did not start for both at once. `.github/workflows/release.yml` then runs the tests, makes both downloads and publishes them.
    **Every .exe out there offers it at once**, so tag only what is ready. A version with a `-` is a pre-release.
 3. By hand: `python tools/release.py --exe` makes the downloads in `dist/`. It needs PyInstaller.

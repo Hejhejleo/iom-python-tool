@@ -77,15 +77,18 @@ class PublishTest(unittest.TestCase):
         """Runs it with these answers, and gives everything it said."""
         said, answers = io.StringIO(), iter(answers)
         version = self.place.read_text().split('"')[1]
-        push = publish.push
+        push, run = publish.push, subprocess.run
 
         def pushed(*what):
             push(*what)
             self.github.tick()  # GitHub sees every push, also of a tag that comes back at once
         with contextlib.ExitStack() as stack:
             for name, value in {"ROOT": self.root, "PLACE": self.place, "VERSION": version, "github": self.github,
-                                "tests_pass": lambda: tests, "push": pushed}.items():
+                                "tests_pass": tests if callable(tests) else lambda: tests, "push": pushed}.items():
                 stack.enter_context(mock.patch.object(publish, name, value))
+            # Quiet, or it looks as if these tests push something real.
+            stack.enter_context(mock.patch.object(publish.subprocess, "run", lambda *args, **more: run(
+                *args, **{"capture_output": True, **more})))
             stack.enter_context(mock.patch.object(publish.time, "sleep", self.sleep))
             stack.enter_context(mock.patch.object(publish.time, "monotonic", lambda: self.clock))
             stack.enter_context(mock.patch("builtins.input", lambda _question: next(answers)))
@@ -140,6 +143,19 @@ class PublishTest(unittest.TestCase):
         real, looks = self.github.tick, iter([lambda: None] * 3)
         self.github.tick = lambda: next(looks, real)()
         self.assertIn("1.0.0-beta.3 is out", self.start())
+
+    def test_watches_along_when_started_twice(self):
+        def other():
+            self.run_git("tag", "v1.0.0-beta.3")
+            self.run_git("push", "-q", "origin", "v1.0.0-beta.3")
+            looks, real = iter(range(3)), self.github.tick
+            real()
+            self.github.tick = lambda: None if next(looks, None) is not None else real()
+            return True
+        said = self.start("2", "", "", "yes", tests=other)
+        self.assertIn("on its way already", said)
+        self.assertIn("1.0.0-beta.3 is out", said)
+        self.assertEqual(self.github.sent, 1)
 
     def test_goes_on_when_the_push_failed(self):
         away = self.far.with_name("away.git")
