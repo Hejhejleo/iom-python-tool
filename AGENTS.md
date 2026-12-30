@@ -42,11 +42,13 @@ The page has no build step, so reload to see a change. Restart after changing Py
 | `bot/log.py` | `Detail`: a line for **Details** in the window. All other lines are for **Activity** |
 | `bot/rehearse.py` | tries a macro on a recording. Must agree with what `macros.py` really does |
 | `bot/trial.py` | **Try it**: one real round of a macro, with an event for everything it does. Only listens in on `macros.py` |
+| `bot/live.py` | **Click it once**: presses what the user clicks, with the checks of a macro, and remembers it. `bot/web/live.js` makes the steps of it (`compose`) |
 | `bot/panels.py` | finds boxes such as popups, whatever is in them: a picture with `"kind": "box"` |
 | `bot/pointer.py`, `finder.py` | the box around a click, its `outline`; finding icons in a recording |
 | `bot/sizer.py` | finds a picture from a file in a screenshot, at any size |
 | `bot/share.py` | export and import: what a macro needs, and checking a file that may come from anyone |
 | `bot/studio.py` | `Studio`: everything the window can ask for |
+| `bot/update.py` | finds a newer release, and lets the .exe replace itself |
 | `bot/server.py` | the local web server, and its key |
 | `bot/web/` | the page, plain JavaScript modules. `app.js` starts it, `ui.js` has the helpers |
 | `bot/web/choose.js` | saving a picture (screen, name), and choosing one there is |
@@ -77,11 +79,15 @@ the local one.
 - The window listens on 127.0.0.1 only, and needs its key.
 
 ## Making a release
+The owner double-clicks `publish.bat` (`tools/publish.py`), which does all of this after asking. By hand:
 1. Change `VERSION` in `bot/__init__.py`, run all tests, commit and push. Only when the owner asks.
-2. `python tools/release.py --exe` makes two downloads in `dist/`: the code, and a Windows program with Python in it.
-   It needs PyInstaller. Unpack both somewhere else and start them.
+2. Push the tag `v<version>`. `.github/workflows/release.yml` then runs the tests, makes both downloads and publishes them.
+   **Every .exe out there offers it at once**, so tag only what is ready. A version with a `-` is a pre-release.
+3. By hand: `python tools/release.py --exe` makes the downloads in `dist/`. It needs PyInstaller.
    Never zip the folder itself: it has the owner's macros, pictures and device in it.
-3. Tag it `v<version>`. On GitHub, make a release of that tag with both, as a pre-release while it is a beta.
+
+`bot/update.py` depends on the names in a release: `obelisk-bot-<version>-windows.zip`, with `obelisk-bot/ObeliskBot.exe` and
+`_internal` in it, and on `ObeliskBot.exe update`. The old .exe out there cannot be changed any more, so keep those as they are.
 
 ## Changing things
 - **A new kind of step:** `STEP_KEYS` and `_step` and `words` in `macros.py`, `rehearse.py`, `trial.py`, `sentence` in `ui.js`,

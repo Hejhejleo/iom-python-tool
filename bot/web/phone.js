@@ -143,8 +143,8 @@ export class Phone {
    * done(shot, box, mask) is called with it, in screenshot pixels. mask: null, or its shape as a png.
    * exact: only a drawn box, used at once. stay: keeps asking. hit(shot, x, y): true if it took the click.
    */
-  pick(text, done, extra = [], { exact = false, stay = false, hit = null } = {}) {
-    this.asking = { text, done, extra, exact, stay, hit };
+  pick(text, done, extra = [], { exact = false, stay = false, hit = null, next = 'Next' } = {}) {
+    this.asking = { text, done, extra, exact, stay, hit, next };
     this.setBox(null);
     this.sheet.classList.add('pick');
   }
@@ -242,7 +242,7 @@ export class Phone {
       const way = (text, erase) => button(text, () => { this.erase = erase; this.drawAsk(); }, '', { 'aria-pressed': String(this.erase === erase) });
       this.ask.replaceChildren(h('span.grow', null, 'Pink does not count. Drag over it to change that'),
         way('Take away', true), way('Add back', false), button('Whole box', () => { this.setBox(this.drawn, this.options); }),
-        button('Next', () => asking.done(this.index, this.drawn, this.mask.toDataURL()), 'next'), cancel);
+        button(asking.next ?? 'Next', () => asking.done(this.index, this.drawn, this.mask.toDataURL()), 'next'), cancel);
       return;
     }
     const step = (by) => {
@@ -255,7 +255,7 @@ export class Phone {
       }
       this.focus();
     };
-    const next = button('Next', () => asking.done(this.index, this.drawn, null), 'next');
+    const next = button(asking.next ?? 'Next', () => asking.done(this.index, this.drawn, null), 'next');
     this.ask.replaceChildren(h('span.grow', null, 'Is the box right? Drag its sides, or click again'),
       button('Smaller', () => step(-1)), button('Bigger', () => step(1)),
       button('Cut out its shape', (e) => this.cutOut(e.currentTarget), '', { title: 'For things that are not a box. What is behind them then does not matter' }), next, cancel);

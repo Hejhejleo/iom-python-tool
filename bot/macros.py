@@ -73,6 +73,11 @@ def same_place(before, after, swipe):
     return (np.abs(parts[0].astype(int) - parts[1]).max(axis=2) > 12).mean() < 0.02
 
 
+def no_go(img, never):
+    """Every templates/never picture on screen, and whether it blocks everything."""
+    return [(hit, template.info.get("blocks") == "screen") for template in never for hit in vision.find(img, template)]
+
+
 def words(step):
     """What a step does, in short, for the log. The window says it with pictures, see sentence in ui.js."""
     def either(key):
@@ -229,9 +234,7 @@ class Macro(Feature):
         return round(hit.x + dx * scale), round(hit.y + dy * scale)
 
     def no_go(self, img):
-        """Every templates/never image on screen, and whether it blocks everything."""
-        return [(hit, template.info.get("blocks") == "screen")
-                for template in self.never for hit in vision.find(img, template)]
+        return no_go(img, self.never)
 
     def blocked(self, img, hit, x, y):
         """Name of what forbids to tap this hit at x, y, if anything."""

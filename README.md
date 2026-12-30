@@ -34,8 +34,10 @@ folder only.
     .venv/bin/python -m pip install -r requirements.txt
     .venv/bin/python main.py
 
-**A newer version:** close the bot and unpack the new ZIP over the old folder, or use `git pull`. Your macros, pictures and
-settings stay.
+**A newer version:** `ObeliskBot.exe` looks on GitHub when it opens, and says so when there is one. Press **Update** and it
+replaces itself. Your macros, pictures and settings stay. Did you change `config.json` or a guide by hand? Your old one is then
+in the folder `before-update`. With Python, unpack the new ZIP over the old folder, or use `git pull`. Up to 0.1.0-beta.2 the
+.exe cannot do this yet, so also unpack the ZIP by hand there.
 
 There are more commands. On Windows, `.\start.bat run` or `.\ObeliskBot.exe run` does the same as these, and so on:
 
@@ -67,6 +69,18 @@ Scroll up in a log to read, and it stands still. A button there takes you back t
 
 **Start really taps**, everything that is switched on. So try each new macro once first.
 
+## Click it once
+The easiest way to make a macro. Press **+ New**, then **Click it once**. Your game shows on the right.
+1. Click what the bot should press. Check the box around it, and choose **Press it**. The bot presses it in the game, and
+   shows what the game looks like then. Every press is a step.
+2. Is it further down in a list? **Scroll down**. The first time you also click something that stays in place, such as the
+   title, so that the bot knows where it is.
+3. **Only if it is there** is for things that are not always there. Without it, the macro stops when one is missing.
+4. Press **That is all**. Say which screen each picture is on, change the names if you like, and save.
+
+It fills in the rest: after each press the macro waits for what came up next. It presses only what a macro could press too,
+so nothing on or near a never-tap picture. **It really presses**, so do not click what you do not want to happen.
+
 ## Use a real phone
 An emulator is the easiest: no settings to change, and your phone stays free. But a phone works too, and has your
 progress in the game already. Nothing gets installed on it, and it does not need root.
@@ -86,7 +100,10 @@ Other phones, or not there? Search for *build number* in Settings.
 **2. Switch on USB debugging** in **Developer options**.
 - Samsung, and it is grey? **Auto Blocker** stops it, under **Security and privacy**. It protects your phone, so switch it back
   on when you are done with the bot.
-- Xiaomi, Redmi and POCO: also switch on **USB debugging (Security settings)**, or the bot cannot tap.
+- Xiaomi, Redmi and POCO: also switch on **USB debugging (Security settings)**, or the bot cannot tap. The phone may want a Mi
+  account and a SIM card for that.
+- OnePlus, Oppo and Realme: if the bot cannot tap, also switch on **Disable permission monitoring**.
+- Did you change one of the last two? Restart the phone.
 
 **3. Plug it in** with a cable that can send files, and unlock it. If it asks what to use USB for, pick **Transferring files**.
 You do not need USB tethering.
@@ -309,6 +326,8 @@ one screenshot, so they skip the second look.
 `config.json` is shared. `config.local.json` is only for this machine, is not in git, and wins:
 
     {"adb": "C:\\path\\to\\adb.exe", "device": "127.0.0.1:16416"}
+
+Add `"updates": false` if it should not look for newer versions. It sends nothing about you or your game.
 
 `OBELISK_ADB` and `OBELISK_DEVICE` do the same as environment variables. `display` is only needed
 when the emulator has several and the right one is not found.

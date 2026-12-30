@@ -14,7 +14,9 @@ export function freeItem(base) {
 
 /** The guides as big buttons. under: the menu it will go in. */
 export function guideCards(under = null, chosen = () => {}) {
-  return h('div.choices', null, app.state.guides.map((guide) => h('button.choice', { type: 'button',
+  return h('div.choices', null, h('button.choice.first', { type: 'button', onclick: () => { chosen(); app.go('live', { under }); } },
+    h('h3', null, 'Click it once'), h('p.soft.small', null, 'Click through the game here, and every click becomes a step. The easiest way for anything with buttons.')),
+  app.state.guides.map((guide) => h('button.choice', { type: 'button',
     onclick: () => { chosen(); app.go('guide', { guide, under }); } },
   h('h3', null, guide.title), h('p.soft.small', null, guide.about))));
 }

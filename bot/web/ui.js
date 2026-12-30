@@ -147,14 +147,14 @@ export function sentence(step) {
 
 /** How far one swipe goes: from and to which height, up and down, and how long it takes. */
 export const FAR = {
-  short: { up: [0.4, 0.75], down: [0.75, 0.45], ms: 400 },
-  long: { up: [0.35, 0.9], down: [0.75, 0.15], ms: 800 },
-  longest: { up: [0.25, 0.95], down: [0.8, 0.05], ms: 1100 }, // starts well inside the list, or it would not move
+  short: { up: [0.45, 0.63], down: [0.68, 0.5], ms: 250 },
+  long: { up: [0.4, 0.75], down: [0.75, 0.45], ms: 400 },
+  longest: { up: [0.35, 0.85], down: [0.75, 0.25], ms: 600 }, // starts well inside the list, or it would not move
 };
 /** Which of those a step is closest to, or null if it goes sideways. */
 export function howFar({ swipe: [x1, y1, x2, y2] }) {
   const far = Math.abs(y2 - y1);
-  return Math.abs(x2 - x1) > far ? null : far < 0.45 ? 'short' : far < 0.68 ? 'long' : 'longest';
+  return Math.abs(x2 - x1) > far ? null : far < 0.25 ? 'short' : far < 0.42 ? 'long' : 'longest';
 }
 export function setFar(step, far) {
   const [x, y1, , y2] = step.swipe;
@@ -164,9 +164,9 @@ export function setFar(step, far) {
 
 /** The steps that scroll to a picture: up to the top first, then down, so it works from anywhere. */
 export function scrollTo(place, goal) {
-  // The game scrolls faster the longer the finger stays down at the end, so they hold.
-  const { up, down, ms } = FAR.longest;
-  const same = { if: place, unless: goal, ms, hold: 1, wait: 0.7 };
+  // The game scrolls faster the longer the finger stays down at the end, so they hold, and need not go far.
+  const { up, down, ms } = FAR.long;
+  const same = { if: place, unless: goal, ms, hold: 0.5, wait: 0.7 };
   return [{ swipe: [0.5, up[0], 0.5, up[1]], repeat: 5, ...same }, { swipe: [0.5, down[0], 0.5, down[1]], repeat: 6, ...same }];
 }
 

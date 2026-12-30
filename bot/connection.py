@@ -47,14 +47,27 @@ NO_ADB = ("No emulator found on this computer, and no adb, the program that talk
           "Install an emulator such as MuMu or BlueStacks, or Android platform-tools for a phone")
 
 
+NO_TAPS = ("The phone does not let the bot tap. In its Developer options: on a Xiaomi, Redmi or POCO, switch on "
+           "USB debugging (Security settings). On a OnePlus, Oppo or Realme, switch on Disable permission "
+           "monitoring. Then restart the phone and press Connect again")
+
+
+def explain(text):
+    """An error of adb in as few words as possible. Android adds where in its own code it happened."""
+    if "INJECT_EVENTS" in text:
+        return NO_TAPS
+    lines = [line.strip() for line in text.splitlines()]
+    return " ".join(line for line in lines if line and not line.startswith("at "))
+
+
 def call(adb, *args, timeout=15):
     flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
     try:
         return subprocess.run([adb, *args], capture_output=True, check=True,
                               timeout=timeout, **flags).stdout
     except subprocess.CalledProcessError as error:
-        text = (error.stderr or error.stdout).decode(errors="ignore").strip()
-        raise RuntimeError(f"adb: {text or error}") from None
+        text = explain((error.stderr or error.stdout or b"").decode(errors="ignore"))
+        raise RuntimeError(text if text == NO_TAPS else f"adb: {text or error}") from None
     except subprocess.TimeoutExpired:
         raise RuntimeError("adb did not answer in time") from None
 

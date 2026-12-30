@@ -184,8 +184,8 @@ export function editor(page, options) {
     } else if (step.swipe) {
       parts.push(field('Until this shows', slot(step, 'unless', 'Click what to scroll to', { base: 'label', anywhere: true })),
         howFar(step) && field('How far', h('select', { value: howFar(step), onchange: (e) => { setFar(step, e.target.value); edited(); } },
-          h('option', { value: 'short' }, 'Short, a third of the screen'), h('option', { value: 'long' }, 'Long, over half the screen'),
-          h('option', { value: 'longest' }, 'As far as it goes'))),
+          h('option', { value: 'short' }, 'Short, a small bit'), h('option', { value: 'long' }, 'Middle, a third of the screen'),
+          h('option', { value: 'longest' }, 'Long, half the screen'))),
         field('Hold at the end', h('div.row', null, number(step, 'hold', 0, { max: 8, step: 0.5 }), 'seconds'),
           'The list goes faster the longer it holds. Does it skip past what it looks for? Then hold shorter.'),
         field('At most', h('div.row', null, number(step, 'repeat', 1, { min: 1, step: 1 }), 'swipes')));

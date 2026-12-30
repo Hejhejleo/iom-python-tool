@@ -10,6 +10,7 @@ const phoneHelp = (open) => h('details', { open }, h('summary', null, 'How to co
     'Open the new menu Developer options, at the bottom of Settings or in System, and switch on USB debugging.',
     'Is it grey on a Samsung? Auto Blocker stops it, in Security and privacy.',
     'Xiaomi, Redmi or POCO? Also switch on USB debugging (Security settings), or it cannot tap.',
+    'OnePlus, Oppo or Realme? If it cannot tap, also switch on Disable permission monitoring.',
     'Plug it in with a cable that can send files, and unlock it. If it asks, pick Transferring files. Then open the game.',
     'Press Try again here, and Allow on the phone.',
     'Still not found? Some phones need a USB driver from their maker on Windows.',

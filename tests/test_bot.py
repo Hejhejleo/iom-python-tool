@@ -1,8 +1,10 @@
 """Run with: python -m unittest discover tests"""
 import base64
 import gzip
+import hashlib
 import io
 import json
+import os
 import tempfile
 import threading
 import time
@@ -17,7 +19,7 @@ import cv2
 import numpy as np
 
 from bot import (capture, collect, config, connection, device, engine, finder, macros, pointer, rehearse,
-                 server, shapes, share, studio, trial, vision)
+                 server, shapes, share, studio, trial, update, vision)
 from bot.log import Detail
 from tests import pretend
 
@@ -1742,6 +1744,110 @@ class ShippedFilesTest(unittest.TestCase):
                 macros.check_keys(path.stem, step, macros.STEP_KEYS | {"scroll_to", "while"})
 
 
+class UpdateTest(FolderTest):
+    def setUp(self):
+        super().setUp()
+        self.home, self.new = self.root / "home", self.root / "home/.update/obelisk-bot"
+        for place, text in ((self.home, "old"), (self.new, "new")):
+            for name in ("ObeliskBot.exe", "_internal/a.dll", "config.json", "guides/1.json", "templates/never/gem_price.png"):
+                (place / name).parent.mkdir(parents=True, exist_ok=True)
+                (place / name).write_text(text)
+        for name in ("macros/mine.json", "templates/shop/mine.png", "guides/mine.json", "config.local.json", "_internal/gone.dll"):
+            (self.home / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.home / name).write_text("mine")
+
+    def read(self, name):
+        return (self.home / name).read_text()
+
+    def release(self, version, **more):
+        name = f"obelisk-bot-{version}-windows.zip"
+        return {"tag_name": f"v{version}", "draft": False, "html_url": "page", "assets": [
+            {"name": name, "browser_download_url": update.FILES + name, "digest": "sha256:0", "size": 1}], **more}
+
+    def newest(self, *releases):
+        with mock.patch.object(update, "VERSION", "0.1.0-beta.9"), \
+                mock.patch.object(update, "_get", return_value=json.dumps(releases).encode()):
+            found = update.newest()
+        return found and found["version"]
+
+    def test_finds_the_newest(self):
+        self.assertEqual(self.newest(self.release("0.1.0-beta.10"), self.release("0.1.0-beta.2")), "0.1.0-beta.10")
+        self.assertEqual(self.newest(self.release("0.1.0-beta.10"), self.release("0.1.0")), "0.1.0")
+        self.assertIsNone(self.newest(self.release("0.1.0-beta.9"), self.release("nightly"),
+                                      self.release("0.2.0", draft=True), self.release("0.3.0", assets=[])))
+        self.assertIsNotNone(update.order(update.VERSION))  # or it would never find an update
+
+    def test_replaces_the_program_and_nothing_of_the_user(self):
+        update.replace(self.new, self.home, 0)
+        for name in ("ObeliskBot.exe", "_internal/a.dll", "config.json", "guides/1.json"):
+            self.assertEqual(self.read(name), "new")
+        for name in ("macros/mine.json", "templates/shop/mine.png", "guides/mine.json", "config.local.json"):
+            self.assertEqual(self.read(name), "mine")
+        self.assertEqual(self.read("templates/never/gem_price.png"), "old")
+        self.assertEqual(self.read("before-update/config.json"), "old")
+        self.assertFalse((self.home / "_internal/gone.dll").exists())
+        self.assertEqual([p.name for p in self.home.iterdir() if p.suffix in (".old", ".new")], [])
+
+    def test_puts_the_old_one_back_when_it_fails(self):
+        real = os.replace
+
+        def fails(source, target):
+            if str(source).endswith("ObeliskBot.exe.new"):
+                raise PermissionError("in use")
+            real(source, target)
+        with mock.patch.object(update.os, "replace", fails), self.assertRaises(PermissionError):
+            update.replace(self.new, self.home, 0)
+        self.assertEqual((self.read("ObeliskBot.exe"), self.read("_internal/a.dll"), self.read("_internal/gone.dll")),
+                         ("old", "old", "mine"))
+        self.assertEqual(self.read("config.json"), "old")
+
+    def test_takes_only_what_is_checked(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as file:
+            file.writestr("obelisk-bot/ObeliskBot.exe", "x")
+            file.writestr("obelisk-bot/_internal/a", "x")
+        good = {"file": update.FILES + "a.zip", "digest": "sha256:" + hashlib.sha256(data.getvalue()).hexdigest()}
+        with mock.patch.object(update, "NEW", self.root / "down"), mock.patch.object(update, "_get", return_value=data.getvalue()):
+            for bad in ({**good, "digest": None}, {**good, "digest": "sha256:0"}, {**good, "file": "https://example.com/a.zip"}):
+                with self.assertRaises(config.ConfigError):
+                    update.fetch(bad)
+            self.assertFalse((self.root / "down").exists())
+            self.assertTrue(update.fetch(good).is_file())
+
+    def test_no_internet_is_no_problem(self):
+        app = studio.Studio()
+        with mock.patch.object(update, "_get", side_effect=OSError("offline")):
+            app._look_for_update()
+        self.assertIsNone(app.state()["newer"])
+        with self.assertRaises(config.ConfigError):
+            app.update()
+
+
+class ExplainTest(unittest.TestCase):
+    TRACE = ("\nException occurred while executing 'swipe':\njava.lang.SecurityException: Injecting input events requires "
+             "the caller to have the INJECT_EVENTS permission.\n\tat com.android.server.input.A.b(A.java:1)\n")
+
+    def fail(self, text):
+        error = connection.subprocess.CalledProcessError(255, "adb", b"", text.encode())
+        with mock.patch.object(connection.subprocess, "run", side_effect=error), \
+                self.assertRaises(RuntimeError) as caught:
+            connection.call("adb", "shell")
+        return str(caught.exception)
+
+    def test_says_what_to_switch_on_when_the_phone_blocks_taps(self):
+        self.assertEqual(self.fail(self.TRACE), connection.NO_TAPS)
+
+    def test_leaves_out_the_code_of_android(self):
+        said = self.fail("java.lang.Error: no such thing\n\tat android.os.Binder.x(Binder.java:1)\n")
+        self.assertEqual(said, "adb: java.lang.Error: no such thing")
+
+    def test_a_held_swipe_says_so_too(self):
+        dev = FakeDevice(None)
+        dev._run = lambda *args: self.TRACE.replace("swipe", "motionevent").encode()  # the shell may say all is well
+        with self.assertRaisesRegex(RuntimeError, "does not let the bot tap"):
+            dev.swipe(1, 2, 3, 400, 400, 1)
+
+
 class ConnectionTest(unittest.TestCase):
     def find(self, answers, with_game=(), ports=()):
         answers = iter(answers)
@@ -1952,6 +2058,92 @@ class ConnectTest(FolderTest):
         self.assertIn("get_adb", answer)
         with self.assertRaises(config.ConfigError):
             self.app.connect("a b; c")
+
+
+class LiveTest(FolderTest):
+    """Click it once, on the pretend game."""
+
+    def setUp(self):
+        super().setUp()
+        folder = self.root / "game"
+        folder.mkdir()
+        self.game = pretend.Game("one", lambda _text: None)
+        for patch in self.game.patches(folder):
+            patch.start()
+            self.addCleanup(patch.stop)
+        patch = mock.patch.object(device.Device, "wait", lambda self, seconds: None)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.app = studio.Studio()
+        self.app.live_start()
+
+    def press(self, box, **more):
+        return self.app.live_press(len(self.app.shots) - 1, [box[0] - 2, box[1] - 2, box[2] + 4, box[3] + 4], **more)
+
+    def test_presses_and_remembers(self):
+        opened = self.press(pretend.SHOP)
+        self.assertEqual((opened["piece"], opened["name"], opened["screen"], opened["to"]), (0, None, 0, 1))
+        self.assertEqual(self.game.events, ["opens the shop"])
+        closed = self.press(pretend.CLOSE)
+        self.assertEqual((closed["piece"], closed["appeared"], closed["to"]), (1, True, 0))
+        again = self.press(pretend.SHOP)
+        self.assertEqual((again["piece"], again["name"]), (0, None))  # the same thing is the same picture
+        self.app.live_save({"0": "main/open_shop", "1": "shop/close"})
+        self.assertEqual({p["name"] for p in self.app.state()["pictures"]}, {"main/open_shop", "shop/close"})
+        self.assertEqual(self.press(pretend.CLOSE)["to"], 0)
+        self.app.live_start()
+        self.assertEqual(self.press(pretend.SHOP)["name"], "main/open_shop")  # one there is already is used
+
+    def test_a_list_that_scrolled_is_the_same_screen(self):
+        self.press(pretend.SHOP)
+        place = self.app.live_stays(len(self.app.shots) - 1, [538, 108, 164, 54])
+        self.assertTrue(place["appeared"])
+        for _ in range(3):
+            answer = self.app.live_scroll(False, place["piece"])
+            self.assertEqual((answer["still"], answer["moved"]), (True, True))
+        x, y, w, h = pretend.CLAIM
+        claimed = self.press((x, y + pretend.TOP - self.game.scrolled, w, h), anywhere=True)
+        self.assertEqual((claimed["screen"], claimed["to"], self.game.events[-1]), (1, 1, "claims"))
+
+    def test_does_not_press_what_is_gone_or_not_the_only_one(self):
+        shot = len(self.app.shots) - 1
+        self.game.where = "shop"
+        self.game.scrolled = 0
+        x, y, w, h = pretend.EVENT
+        with self.assertRaisesRegex(config.ConfigError, "not there any more"):
+            self.app.live_press(shot, [x, y, w, h])
+        self.assertEqual(len(self.app.shots), shot + 2)  # it shows how the game looks now
+        self.assertEqual(self.game.events, [])
+
+    def test_keeps_away_from_never_tap(self):
+        x, y, w, h = pretend.SHOP
+        self.app.save_picture("never/shop", 0, [x, y, w, h])
+        with self.assertRaisesRegex(config.ConfigError, "must never tap"):
+            self.press(pretend.SHOP)
+        self.assertEqual(self.game.events, [])
+        with self.assertRaisesRegex(config.ConfigError, "never|letters"):
+            self.press(pretend.EVENT)
+            self.app.live_save({"0": "never/x"})
+
+    def test_not_when_another_app_is_open_or_the_bot_runs(self):
+        with mock.patch.object(device.Device, "game_in_front", lambda self: False), \
+                self.assertRaisesRegex(config.ConfigError, "not the open app"):
+            self.press(pretend.SHOP)
+        with self.app.pressing, self.assertRaisesRegex(config.ConfigError, "last one"):
+            self.press(pretend.SHOP)
+        with self.app.pressing, self.assertRaisesRegex(config.ConfigError, "pressing"):
+            self.app.start()
+        self.app.snap()
+        with self.assertRaisesRegex(config.ConfigError, "Start again"):
+            self.press(pretend.SHOP)
+        self.assertEqual(self.game.events, [])
+
+    def test_saves_all_names_or_none(self):
+        self.press(pretend.SHOP)
+        self.press(pretend.CLOSE)
+        with self.assertRaises(config.ConfigError):
+            self.app.live_save({"0": "main/a", "1": "main/a"})
+        self.assertEqual(self.app.state()["pictures"], [])
 
 
 class EngineTest(FolderTest):

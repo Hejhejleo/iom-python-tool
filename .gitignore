@@ -8,6 +8,8 @@ config.local.json
 .trash/
 .window.json
 /platform-tools/
+/.update/
+/before-update/
 /.adb-*/
 # What you make yourself
 /macros/

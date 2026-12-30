@@ -17,7 +17,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import cv2
 
-from . import config
+from . import config, update
 from .config import ConfigError
 from .studio import Studio, picture_path
 
@@ -251,8 +251,10 @@ def run(open_page=True):
     print(f"Obelisk Bot is open at {window.url}\nClose the window or press Ctrl+C to quit")
     if open_page:
         show(window.url)
+    for job in (update.tidy, window.studio._look_for_update):
+        threading.Thread(target=job, daemon=True).start()
     try:
-        while not window.finished():
+        while not window.finished() and not window.studio.closing:
             time.sleep(0.5)
     except KeyboardInterrupt:
         pass

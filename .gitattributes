@@ -1,2 +1,5 @@
 # Windows needs these line endings to run it, also in the ZIP from GitHub
 *.bat text eol=crlf
+# Only for the owner, so not in the downloads
+publish.bat export-ignore
+tools/publish.py export-ignore

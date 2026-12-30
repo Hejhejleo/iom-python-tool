@@ -28,12 +28,18 @@ def check():
     show(Device(config.load()))
 
 
-COMMANDS = {"window": open_window, "run": run_without_window, "check": check}
+def finish_update():
+    from bot.update import finish
+    finish()
+
+
+COMMANDS = {"window": open_window, "run": run_without_window, "check": check, "update": finish_update}
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Obelisk Bot")
     parser.add_argument("command", nargs="?", default="window", choices=COMMANDS,
-                        help="window (default), run = no window, check = show what it recognises")
+                        help="window (default), run = no window, check = show what it recognises, "
+                             "update = used by the .exe itself")
     parser.add_argument("--version", action="version", version=f"Obelisk Bot {VERSION}")
     try:
         COMMANDS[parser.parse_args().command]()

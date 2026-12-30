@@ -1,5 +1,5 @@
 // Start of the page: the top bar, the news from the bot, and going from page to page.
-import { api, app, attempt, button, h } from './ui.js';
+import { api, app, attempt, button, confirm, h } from './ui.js';
 import { home, drawLog, drawNow } from './home.js';
 import { pictures } from './pictures.js';
 import { editor } from './editor.js';
@@ -7,11 +7,14 @@ import { icons } from './icons.js';
 import { guidePage } from './guide.js';
 import { connect } from './connect.js';
 import { trialPage } from './trial.js';
+import { livePage } from './live.js';
 
 const top = document.getElementById('top');
 const page = document.getElementById('page');
-const PAGES = { home, pictures, editor, icons, guide: guidePage, trial: trialPage };
+const PAGES = { home, pictures, editor, icons, guide: guidePage, trial: trialPage, live: livePage };
 let current = { name: 'home' };
+let later = false;    // no update now, thank you
+let updating = '';    // what it says while it updates
 let view = null; // what the page gave back: {changed, pulse, leave}
 
 async function go(name, options = {}) {
@@ -27,6 +30,28 @@ async function refresh() {
   app.state = await api('state');
   drawTop();
   view?.changed?.();
+}
+
+/** The .exe replaces itself. Others get a link to the page of the new version. */
+async function update() {
+  const { version } = app.state.newer;
+  if (view?.unsaved?.() && !(await confirm('Update now?', 'What you are making here is not saved.', 'Update', true))) return;
+  updating = `Getting version ${version}. This takes a minute...`;
+  drawTop();
+  const done = await attempt(async () => { await api('update'); return true; });
+  updating = done ? `Version ${version} opens in a new window in a moment. You can close this one.` : '';
+  if (done) view = null; // it closes now, so nothing here should ask to stay
+  drawTop();
+}
+
+function newVersion() {
+  const { version, page: url, here, size } = app.state.newer;
+  const link = h('a', { href: url, target: '_blank', rel: 'noreferrer' }, 'What is new');
+  return h('div.banner', { style: 'flex-basis: 100%', role: 'status' }, updating ? h('span.grow', null, updating) : [
+    h('span.grow', null, `There is a new version: ${version}. `, link),
+    here ? button(`Update (${Math.round(size / 1e6)} MB)`, update, '', { disabled: app.pulse.running, title: app.pulse.running ? 'Stop the bot first' : 'Your macros, pictures and settings stay' })
+      : h('span.soft', null, 'Get it from its page, or with git pull'),
+    button('Later', () => { later = true; drawTop(); }, 'quiet')]);
 }
 
 function drawTop() {
@@ -48,6 +73,7 @@ function drawTop() {
     h('span.status', null, h(`span.dot${running || trying ? '.on' : ''}`),
       running ? 'Running' : trying ? `Trying ${app.pulse.trial.name}` : 'Stopped'),
     running ? button('Stop', () => attempt(() => api('stop')), 'stop') : button('Start', start, 'main', { disabled: trying }));
+  if (app.state.newer && (!later || updating)) top.append(newVersion());
   if (app.pulse.stale) {
     top.append(h('div.banner', { style: 'flex-basis: 100%' },
       h('span.grow', null, 'You changed something. The running bot still uses the old version.'),
@@ -78,6 +104,7 @@ function listen() {
   news.onopen = () => { clearTimeout(lost); lost = null; };
   news.onerror = () => {
     lost ??= setTimeout(() => {
+      if (updating) return;
       top.replaceChildren(h('b', null, 'The bot is not running any more. Start it again to continue.'));
     }, 5000);
   };

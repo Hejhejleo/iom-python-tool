@@ -5,6 +5,7 @@ It works on the same files you can edit by hand: macros/*.json and templates/*/*
 import base64
 import binascii
 import collections
+import contextlib
 import re
 import shutil
 import sys
@@ -17,12 +18,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import VERSION, connection, capture, config, finder, macros, pointer, share, sizer, vision
+from . import VERSION, connection, capture, config, finder, macros, pointer, share, sizer, update, vision
 from .collect import Collector
 from .config import ConfigError
 from .device import Device
 from .engine import Engine, Session
 from .features.base import DETECTORS
+from .live import Live, twin
 from .log import Detail
 from .record import Recorder, Shots
 from .rehearse import boxes, preview, rehearse
@@ -92,7 +94,11 @@ class Studio:
         self.engine = Engine(self.log)
         self.shots, self.times, self.shots_id = Shots(), [], 0
         self.recorder = None
+        self.live = None      # what is being clicked together
+        self.pressing = threading.Lock()  # while it presses something for that
         self.trial = None     # the last thing that was tried once
+        self.newer = None     # a newer release, once one was found
+        self.closing = False  # it was replaced by a newer one, so it must close
         self.revision = 0     # goes up when files changed, so the page reads them again
         self.stale = False    # changed since the bot was started
         self.deleted = {}     # what Undo can bring back
@@ -149,7 +155,9 @@ class Studio:
         for name, error in session.broken.items():
             items.append({"name": name, "kind": "broken", "error": error, "enabled": False,
                           "data": None, "parent": None})
-        return {"version": VERSION, "items": items, "pictures": self._pictures(), "closed": self._order()["closed"],
+        return {"version": VERSION, "newer": self.newer and {"version": self.newer["version"], "page": self.newer["page"],
+                                                         "size": self.newer["size"], "here": update.possible()},
+                "items": items, "pictures": self._pictures(), "closed": self._order()["closed"],
                 "closed_labels": self._order()["labels"], "guides": self._guides(),
                 "checks": {name: (f.__doc__ or "").strip() for name, f in DETECTORS.items()}}
 
@@ -327,6 +335,8 @@ class Studio:
     def _not_while_trying(self):
         if self.trial and self.trial.running:
             raise ConfigError(f"It is trying {self.trial.name} now. Stop that first")
+        if self.pressing.locked():
+            raise ConfigError("It is pressing something now. Wait a moment")
 
     def try_once(self, name, careful=False):
         """Runs a saved macro one time, for real. careful: asks before every tap."""
@@ -348,6 +358,78 @@ class Studio:
     def trial_stop(self):
         if self.trial:
             self.trial.stop()
+
+    # Click it once: every click on the screenshot is pressed in the game, and becomes a step
+
+    @contextlib.contextmanager
+    def _live(self, new=False):
+        """For one thing at a time, and never while something else uses the game."""
+        if self.engine.running or self.recorder and self.recorder.running or self.trial and self.trial.running:
+            raise ConfigError("Stop the bot first")
+        if not self.pressing.acquire(blocking=False):
+            raise ConfigError("Wait until it is done with the last one")
+        try:
+            if not new and not (self.live and self.shots is self.live.shots):
+                raise ConfigError("Something else used the screenshots. Start again")
+            yield self.live
+        finally:
+            self.pressing.release()
+
+    def live_start(self):
+        with self._live(new=True):
+            live = Live(config.load(), self.log)
+            self.live = live
+            self._use(live.shots, live.times)
+            return {"id": self.shots_id, "game": live.device.game_in_front()}
+
+    def live_look(self):
+        with self._live() as live:
+            return {"shot": live.look()}
+
+    def live_press(self, shot, box, mask=None, anywhere=False):
+        with self._live() as live:
+            return live.press(shot, box, read_mask(mask), bool(anywhere))
+
+    def live_stays(self, shot, box, mask=None):
+        with self._live() as live:
+            return live.stays(shot, box, read_mask(mask))
+
+    def live_scroll(self, up, piece=None, name=None):
+        if name is not None:
+            picture_path(name)
+        with self._live() as live:
+            return live.scroll(bool(up), piece, name)
+
+    def live_save(self, names):
+        with self._live() as live, self.lock:
+            live.save(names)
+            self.changed()
+
+    # Newer versions
+
+    def _look_for_update(self):
+        """Asks GitHub once, when the window opens. No answer is fine, there is always a next time."""
+        try:
+            if config.load().get("updates", True):
+                self.newer = update.newest()
+        except (OSError, ConfigError, ValueError, KeyError, TypeError) as error:
+            self.log(Detail(f"Could not look for a newer version: {error}"))
+        if self.newer:
+            self.changed()
+
+    def update(self):
+        """Gets the newer version and lets it take over. Only the .exe can do this."""
+        if not self.newer or not update.possible():
+            raise ConfigError("Get the newer version from its page")
+        if self.engine.running or self.recorder and self.recorder.running or self.trial and self.trial.running:
+            raise ConfigError("Stop the bot first")
+        if not self.getting.acquire(blocking=False):
+            raise ConfigError("It is downloading already")
+        try:
+            update.start(update.fetch(self.newer), "update")
+            self.closing = True
+        finally:
+            self.getting.release()
 
     # Screenshots
 
@@ -446,29 +528,14 @@ class Studio:
             raise ConfigError("That box is too small, or not on the screenshot")
         return {"mask": write_mask(pointer.outline(img, (x, y, w, h)))}
 
-    def _twin(self, img, box, anywhere):
-        """A picture there is already that shows the same thing, and works in this place."""
-        height, width = img.shape[:2]
-        x, y, w, h = box
-        for template in vision.load_all(lambda _text: None):
-            area = template.info.get("area")
-            if template.box or template.name.startswith("never/") or anywhere and area:
-                continue
-            tall, wide = template.scaled(width, height).shape[:2]
-            if not (0.75 < wide / w < 1.33 and 0.75 < tall / h < 1.33):
-                continue
-            for hit in vision.find(img, template):
-                if abs(hit.x - x - w / 2) < w / 4 and abs(hit.y - y - h / 2) < h / 4:
-                    return template.name
-        return None
-
     def inspect(self, shot, box, anywhere=False, quick=False, mask=None, kind=None):
         """Would this piece work well as a picture? quick: only look at its own screenshot."""
         img, box = self._shot(shot), [int(n) for n in box]
         piece, info = capture.cut(img, box, anywhere, read_mask(mask), kind)
         template = vision.Template(Path("new/picture.png"), piece, info)
+        same = None if kind else twin(vision.load_all(lambda _text: None), img, box, anywhere)
         others = [] if quick else range(0, len(self.shots), max(1, len(self.shots) // 12))
-        return {"places": boxes(vision.find(img, template)), "same": None if kind else self._twin(img, box, anywhere),
+        return {"places": boxes(vision.find(img, template)), "same": same and same.name,
                 "seen": sum(bool(vision.find(self.shots[i], template)) for i in others),
                 "looked": len(others)}
 

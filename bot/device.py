@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 from .config import ConfigError
-from .connection import call, describe, find_adb, find_device
+from .connection import NO_TAPS, call, describe, find_adb, find_device
 from .log import Detail
 
 
@@ -151,6 +151,8 @@ class Device:
                             f"sleep {hold:g}", f"{touch} UP {x2} {y2}"])
         try:
             said = self._run("shell", f"({script}) 2>&1") or b""
+            if b"INJECT_EVENTS" in said:
+                raise RuntimeError(NO_TAPS)
         except RuntimeError as error:
             said = str(error).encode()
             if b"motionevent" not in said and b"sage: input" not in said:

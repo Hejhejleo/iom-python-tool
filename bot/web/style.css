@@ -169,7 +169,7 @@ button.pic:hover { border-color: var(--accent); }
 .number.maybe { background: light-dark(#fff0cc, #42371a); color: var(--accent); }
 .step.waiting { opacity: .6; }
 .events { padding: 0 10px 8px; }
-.event { display: flex; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-radius: 7px; padding: 4px 8px; font-size: 13.5px; cursor: pointer; }
+.event { display: flex; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-radius: 7px; padding: 4px 8px; font-size: 13.5px; cursor: pointer; overflow-wrap: anywhere; }
 .event:hover:enabled, .event.on { background: var(--raised); }
 .event:disabled { cursor: default; color: inherit; }
 .event time { color: var(--soft); font-variant-numeric: tabular-nums; }
@@ -233,3 +233,8 @@ dialog::backdrop { background: #0008; }
 .progress span.on { background: var(--accent-fill); }
 .true-size { text-align: center; } .true-size .frame { height: 200px; } .true-size .frame img { max-width: none; max-height: none; min-height: 0; }
 .head:has(.buttons) { flex-wrap: wrap; } .head:has(.buttons) > .grow { min-width: 150px; } .head .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; justify-content: flex-end; }
+
+/* Click it once */
+.choice.first { border-color: var(--accent-fill); }
+.thumb { display: inline-grid; place-items: center; vertical-align: middle; padding: 3px; border-radius: 6px; background: light-dark(#e4e6ea, #0f1115); flex: none; }
+.thumb canvas { min-height: 0 !important; max-height: 34px !important; max-width: 110px !important; }
