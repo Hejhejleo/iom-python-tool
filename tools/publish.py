@@ -48,13 +48,19 @@ def ask(question, usual=""):
 def github(path):
     """What GitHub says, or None if there is no such thing."""
     request = urllib.request.Request(f"{API}/{path}", headers={"User-Agent": "obelisk-bot"})
-    try:
-        with urllib.request.urlopen(request, timeout=20) as answer:
-            return json.load(answer)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        raise
+    while True:
+        try:
+            with urllib.request.urlopen(request, timeout=20) as answer:
+                return json.load(answer)
+        except urllib.error.HTTPError as error:
+            if error.code == 404:
+                return None
+            if error.code not in (403, 429) or error.headers.get("X-RateLimit-Remaining") != "0":
+                raise
+            wait = max(0, int(error.headers["X-RateLimit-Reset"]) - time.time()) + 5
+        print(f"GitHub answers only 60 questions an hour, and those are used up. Going on by itself in {wait / 60:.0f} minutes. "
+              "You can also close this, and start it again later")
+        time.sleep(wait)
 
 
 def builds(version):
@@ -150,7 +156,7 @@ def watch(version):
     while (run := builds(version)[0])["status"] != "completed":
         if time.monotonic() > end:
             raise SystemExit("\nThis takes too long. Look at the page above, and start this again later")
-        time.sleep(PAUSE * 1.5)
+        time.sleep(PAUSE * 2)
     if run["conclusion"] != "success":
         jobs = (github(f"actions/runs/{run['id']}/jobs") or {}).get("jobs", [])
         steps = [step["name"] for job in jobs for step in job["steps"] if step["conclusion"] == "failure"]

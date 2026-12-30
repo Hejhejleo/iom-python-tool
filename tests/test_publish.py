@@ -185,5 +185,25 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.run_git("rev-parse", "main", cwd=self.far), before)
 
 
+class LimitTest(unittest.TestCase):
+    def ask(self, *answers):
+        with mock.patch.object(publish.urllib.request, "urlopen", side_effect=answers), \
+                mock.patch.object(publish.time, "time", return_value=1000), \
+                mock.patch.object(publish.time, "sleep") as sleep, contextlib.redirect_stdout(io.StringIO()):
+            return publish.github("x"), [call.args[0] for call in sleep.call_args_list]
+
+    def error(self, code, **headers):
+        return publish.urllib.error.HTTPError("x", code, "no", {k.replace("_", "-"): v for k, v in headers.items()}, None)
+
+    def test_waits_when_it_asked_too_often(self):
+        full = self.error(403, X_RateLimit_Remaining="0", X_RateLimit_Reset="1600")
+        self.assertEqual(self.ask(full, io.BytesIO(b'{"a": 1}')), ({"a": 1}, [605]))
+
+    def test_other_errors(self):
+        self.assertEqual(self.ask(self.error(404)), (None, []))
+        with self.assertRaises(OSError):
+            self.ask(self.error(403))
+
+
 if __name__ == "__main__":
     unittest.main()
