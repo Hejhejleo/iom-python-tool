@@ -3,3 +3,4 @@
 # Only for the owner, so not in the downloads
 publish.bat export-ignore
 tools/publish.py export-ignore
+tests/test_publish.py export-ignore
