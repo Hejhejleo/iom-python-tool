@@ -114,6 +114,8 @@ out. After any failure, start it again: it goes on from there, with the same ver
   come from another picture instead (`Studio.use_size`, `"size": "borrowed"`), by area, as one may be turned.
 - A `run` step builds the other macro inside this one (`Macro.called`), with its own checks and tap limit. In circles
   is refused. In Try it, `Followed` passes its events on under the step that runs it.
+- Spinning things (`collect.Spinning`) are found by the pixels inside their shape, at every 10 degrees. Falling ones count after two
+  looks, if they go down. Flying ones may go any way, so they need three looks on a line.
 - `under` does two things: the parent must be switched on and, if it has a `screen`, be open.
 - The game ignores instant taps, so a tap is an 80 ms swipe that stays put.
 - adb is not in the downloads: Google does not let others pass it on. `connection.get_adb` gets it, only when the user presses the button.

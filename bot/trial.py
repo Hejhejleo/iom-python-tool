@@ -293,8 +293,8 @@ class Followed:
     def _sent(self, img, x1, y1, x2, y2):
         if self.collect:
             self.taps += 1
-            falling = "falling" in (self.said or "")
-            self.note(True, "Tapped something that falls" if falling
+            moves = next((text for word, text in (("falling,", "falls"), ("flying,", "flies across")) if word in (self.said or "")), None)
+            self.note(True, f"Tapped something that {moves}" if moves
                       else f"Tapped {self.nice(self.said)}", img, point=[x1, y1])
         elif (x1, y1) != (x2, y2):
             way = ("right" if x1 > x2 else "left") if abs(x2 - x1) > abs(y2 - y1) else (

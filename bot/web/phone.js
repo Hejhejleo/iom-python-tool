@@ -142,9 +142,10 @@ export class Phone {
    * Lets the user point at something: click it, or draw a box. Then they can correct the box.
    * done(shot, box, mask) is called with it, in screenshot pixels. mask: null, or its shape as a png.
    * exact: only a drawn box, used at once. stay: keeps asking. hit(shot, x, y): true if it took the click.
+   * cut: cuts out the shape right away, for things that spin.
    */
-  pick(text, done, extra = [], { exact = false, stay = false, hit = null, next = 'Next' } = {}) {
-    this.asking = { text, done, extra, exact, stay, hit, next };
+  pick(text, done, extra = [], { exact = false, stay = false, hit = null, next = 'Next', cut = false } = {}) {
+    this.asking = { text, done, extra, exact, stay, hit, next, cut };
     this.setBox(null);
     this.sheet.classList.add('pick');
   }
@@ -375,6 +376,7 @@ export class Phone {
     if (!answer.boxes.length) { toast('Could not tell what that is. Draw a box around it'); return; }
     this.setBox([...answer.boxes[answer.best]], [answer.boxes, answer.best]);
     this.focus();
+    if (asking.cut) await this.cutOut();
   }
 }
 

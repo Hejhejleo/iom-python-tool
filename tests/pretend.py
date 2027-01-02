@@ -49,6 +49,19 @@ def drawing(seed, colour, size):
                               4, 4, 4, 4, cv2.BORDER_CONSTANT, value=(15, 15, 15))
 
 
+def drawing_star(side):
+    """A star with four points and the colours of a rainbow, see-through around it."""
+    img = np.zeros((side, side, 4), np.uint8)
+    hues = np.linspace(0, 150, side).astype(np.uint8)[:, None].repeat(side, 1)
+    img[:, :, :3] = cv2.cvtColor(np.dstack([hues, np.full_like(hues, 220), np.full_like(hues, 240)]), cv2.COLOR_HSV2BGR)
+    m, r, n = side // 2, side // 2 - 2, side // 8
+    points = [(m, m - r), (m + n, m - n), (m + r, m), (m + n, m + n), (m, m + r), (m - n, m + n), (m - r, m), (m - n, m - n)]
+    shape = np.zeros((side, side), np.uint8)
+    cv2.fillPoly(shape, [np.array(points)], 255)
+    img[:, :, 3] = shape
+    return img
+
+
 def button(img, box, text, colour, picture=None):
     x, y, w, h = box
     cv2.rectangle(img, (x, y), (x + w, y + h), colour, -1)
@@ -72,9 +85,10 @@ class Game:
         self.devices, self.say = DEVICES[devices], say
         self.adbs = [] if devices == "no-adb" else ["pretend"]
         self.where, self.scrolled, self.events = "main", 0, []
-        self.tour_from = None
+        self.tour_from = self.caught = None
         self.ore, self.gold = drawing(1, (200, 90, 40), 60), drawing(1, (40, 170, 230), 60)
         self.flake = drawing(6, (230, 230, 230), 50)
+        self.star = drawing_star(70)
         self.goods = self.draw_goods()
 
     # What it looks like
@@ -117,6 +131,25 @@ class Game:
         put(img, drawing(20 + self.notes, (90, 160, 200), 56), x + 30, y + 90)
         button(img, (x + GEMS[0], y + GEMS[1], *GEMS[2:]), "9 gems", (30, 160, 40))
 
+    def star_at(self):
+        """Where the star is now. Each one crosses the screen another way, and is gone once it was tapped."""
+        number, passed = divmod(time.monotonic(), 5)
+        if number == self.caught:
+            return None
+        way = number * 2.4
+        middle, far = (360, 800), (passed - 2.5) * 260
+        return int(middle[0] + np.cos(way) * far), int(middle[1] + np.sin(way) * far)
+
+    def draw_star(self, img):
+        at = self.star_at()
+        side = self.star.shape[0]
+        if at and side < at[0] < WIDTH - side and 200 + side < at[1] < 1400 - side:
+            turn = cv2.getRotationMatrix2D((side / 2, side / 2), time.monotonic() * 200 % 360, 1)
+            turned = cv2.warpAffine(self.star, turn, (side, side), flags=cv2.INTER_NEAREST)
+            x, y = at[0] - side // 2, at[1] - side // 2
+            shown = turned[:, :, 3] > 0
+            img[y:y + side, x:x + side][shown] = turned[:, :, :3][shown]
+
     def screen(self):
         where, scrolled = self.now()
         colour = {"main": (110, 140, 170), "shop": (60, 20, 50), "event": (200, 120, 180)}[where]
@@ -131,6 +164,7 @@ class Game:
             for number, (x, y) in enumerate(ORES):
                 put(img, self.gold if number % 5 == 2 else self.ore, x, y)
             put(img, self.flake, 330, 220 + int(time.monotonic() * 150) % 1000)
+            self.draw_star(img)
         else:
             button(img, EVENT, "Event", (120, 40, 90), drawing(4, (150, 60, 120), 60))
         if where != "main":
@@ -146,7 +180,7 @@ class Game:
             x, y, w, h = box
             return x <= x1 <= x + w and y + down <= y1 <= y + down + h
 
-        note = self.note()
+        note, star = self.note(), self.star_at()
         what, in_list = "nothing", self.where == "shop" and TOP <= y1 < BOTTOM
         if abs(y1 - y2) > 20:
             what = "scrolls"
@@ -168,6 +202,8 @@ class Game:
             what = "claims"
         elif in_list and x1 >= PRICE[0]:
             what = "SPENDS GEMS"  # must never happen
+        elif self.where == "event" and star and np.hypot(star[0] - x1, star[1] - y1) < 50:
+            self.caught, what = time.monotonic() // 5, "catches the star"
         elif self.where == "event" and any(on((x, y, 60, 60)) for x, y in ORES):
             what = "collects"
         self.events.append(what)

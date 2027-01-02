@@ -181,14 +181,15 @@ def preview(collector, times, shots):
     collector.start()
     for index, (now, (img, no_go, ores)) in enumerate(zip(times, looks())):
         if ores is None:
-            collector.previous = []
+            collector.forget()
             results.append(result(None, False, "Another screen, does nothing", index))
             continue
         good = [h for h in ores if not collector.forbidden(no_go, h.x, h.y, h.w, h.h)]
-        falling = [f for f in collector.falling_ones(img, now)
+        moving = collector.falling_ones(img, now) + collector.flying_ones(img, now)
+        falling = [f for f in moving
                    if not collector.forbidden(no_go, f[0], f[1], 0, 0)]
         results.append(result(
-            None, True, f"{len(good)} staying still, {len(falling)} falling", index,
+            None, True, f"{len(good)} staying still, {len(falling)} moving", index,
             good=boxes(good), bad=boxes([h for h in ores if h not in good]),
             falling=[[x, y, int(x + side / 2), int(y + fall / 2)]
                      for x, y, side, fall in falling]))

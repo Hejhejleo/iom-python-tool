@@ -23,7 +23,7 @@ def pictures_in(data):
     """The names of pictures in a macro. They may have a *."""
     parts = [data.get(key) for key in ("when", "unless", "screen")]
     parts += [step.get(key) for step in data.get("steps") or [] for key in macros.PICTURE_KEYS]
-    parts += [(data.get("collect") or {}).get(key) for key in ("still", "falling")]
+    parts += [(data.get("collect") or {}).get(key) for key in ("still", "falling", "flying")]
     return {name for part in parts for name in macros.names(part) if not name.startswith("@")}
 
 

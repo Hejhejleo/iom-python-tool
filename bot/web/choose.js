@@ -47,7 +47,8 @@ const IDEAS = {
   label: ['title', 'claim button', 'claimed', 'ok button', 'popup'],
   ore: ['ore', 'gold ore', 'bauble', 'present'],
   popup: ['popup', 'found card', 'level up', 'reward'],
-  falling: ['snowflake', 'gold snowflake', 'star'],
+  falling: ['snowflake', 'gold snowflake'],
+  flying: ['star', 'gold star'],
 };
 
 /** Shows a drawn piece with advice, and saves it. Resolves with its name, or undefined. */
@@ -169,6 +170,6 @@ export async function choose(phone, text, options, done) {
     if (!name) return;
     phone.endPick();
     done(name);
-  })] : []);
+  })] : [], { cut: options().base === 'flying' });
   if (!phone.count) toast('Press Record on the right first, or use a picture you have');
 }

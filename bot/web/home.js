@@ -108,9 +108,10 @@ function whatItDoes({ data, about }) {
   if (data.when) parts.push(h('p', null, 'Works while ', either(data.when), ' is showing.'));
   if (data.unless) parts.push(h('p', null, 'Does nothing while ', either(data.unless), ' is showing.'));
   if (data.steps?.length) parts.push(h('ol', null, data.steps.map((step) => h('li', null, sentence(step)))));
-  const { still, falling } = data.collect || {};
+  const { still, falling, flying } = data.collect || {};
   if (still) parts.push(h('p', null, 'Taps things that stay still: ', either(still)));
   if (falling) parts.push(h('p', null, 'Taps falling things: ', either(falling)));
+  if (flying) parts.push(h('p', null, 'Taps things that fly across: ', either(flying)));
   return h('div.stack', null, parts);
 }
 
@@ -125,7 +126,7 @@ function summary(item) {
 
 /** A few of its pictures, to recognise it at a glance. */
 function strip({ data }) {
-  const names = data.collect ? [...list(data.collect.still), ...list(data.collect.falling)]
+  const names = data.collect ? [...list(data.collect.still), ...list(data.collect.falling), ...list(data.collect.flying)]
     : data.steps.flatMap((step) => list(step.tap));
   const found = names.flatMap((n) => app.state.pictures.find((p) => means(n, p.name)) ?? []);
   return h('div.strip', { 'aria-hidden': 'true' }, [...new Set(found)].slice(0, 5).map((p) => h('img', { src: source(p), alt: '' })));

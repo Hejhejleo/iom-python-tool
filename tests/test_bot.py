@@ -864,6 +864,44 @@ class CollectorTest(FolderTest):
         self.assertTrue(abs(x - 230) < 8 and abs(y - 340) < 8 and 100 < fall < 140, (x, y, fall))
         self.assertEqual(bot.falling_ones(at[1], 11.0), [])  # it stays put, so not falling
 
+    def star_screen(self, x, y, angle):
+        """The screen with a star that has its middle there."""
+        img = screen((self.title, 200, 20))
+        star = pretend.drawing_star(70)
+        turned = cv2.warpAffine(star, cv2.getRotationMatrix2D((35, 35), angle, 1), (70, 70), flags=cv2.INTER_NEAREST)
+        shown = turned[:, :, 3] > 0
+        img[y - 35:y + 35, x - 35:x + 35][shown] = turned[:, :, :3][shown]
+        return img
+
+    def test_finds_a_star_at_every_angle(self):
+        self.image("ores/star", pretend.drawing_star(70))
+        bot = self.collector(FakeDevice(screen()), flying="ores/star")
+        for angle in range(0, 360, 17):
+            found = bot.flyers.find(self.star_screen(250, 400, angle), (50, 180, 450, 810), 0.5)
+            self.assertEqual(len(found), 1, angle)
+            self.assertLess(abs(found[0][0] - 250) + abs(found[0][1] - 400), 12, angle)
+
+    def test_stars_fly_any_way(self):
+        self.image("ores/star", pretend.drawing_star(70))
+        bot = self.collector(FakeDevice(screen()), flying="ores/star")
+        for way in range(0, 360, 45):
+            bot.start()
+            dx, dy = 150 * np.cos(np.radians(way)), 150 * np.sin(np.radians(way))  # in a second
+            seen = [bot.flying_ones(self.star_screen(int(250 + dx * t), int(450 + dy * t), way + 190 * t), 10 + t)
+                    for t in (0, 0.5, 0.9)]
+            self.assertEqual(seen[:2], [[], []])  # two looks say nothing yet
+            (x, y, side, down), = seen[2]
+            self.assertLess(abs(x - 250 - dx * 0.9) + abs(y - 450 - dy * 0.9), 14, way)
+            self.assertLess(abs(side - dx) + abs(down - dy), 30, way)
+
+    def test_only_what_really_flies(self):
+        self.image("ores/star", pretend.drawing_star(70))
+        bot = self.collector(FakeDevice(screen()), flying="ores/star")
+        for places in ([(250, 450)] * 4, [(100, 300), (400, 700), (120, 720), (380, 320)]):  # stays put, jumps about
+            bot.start()
+            for n, (x, y) in enumerate(places):
+                self.assertEqual(bot.flying_ones(self.star_screen(x, y, 40 * n), 10 + n * 0.4), [], places)
+
     def test_mistakes(self):
         dev = FakeDevice(screen())
         for what in ({"still": []}, {"still": "shop/claim", "area": [0, 0, 2, 1]},

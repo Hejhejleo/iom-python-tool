@@ -269,7 +269,9 @@ export function editor(page, options) {
         field('Things that stay still', slot(collect, 'still', 'Click one of them', { base: 'ore', many: true, anywhere: true }),
           'Ores and the like. A gold version needs its own picture.'),
         field('Things that fall', slot(collect, 'falling', 'Click one of them', { base: 'falling', many: true, anywhere: true }),
-          'Snowflakes and the like. They may spin.')),
+          'Snowflakes and the like. They may spin.'),
+        field('Things that fly across', slot(collect, 'flying', 'Click one of them', { base: 'flying', many: true, anywhere: true }),
+          'Stars and the like. They may spin, and go any way.')),
       resultLine);
   };
 

@@ -192,6 +192,7 @@ export function uses(name) {
     });
     note(data.collect?.still, 'collects it, stays still');
     note(data.collect?.falling, 'collects it, falls');
+    note(data.collect?.flying, 'collects it, flies across');
   }
   return found;
 }

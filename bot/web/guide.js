@@ -111,7 +111,7 @@ export function guidePage(page, options) {
     if (busy) return;
     if (!q.save_as && !never) { // only the user knows what this is
       const had = new Set(app.state.pictures.map((p) => p.name));
-      const base = q.kind === 'many' ? (q.key === 'falling' ? 'falling' : 'ore') : q.name || 'button';
+      const base = q.kind === 'many' ? (['falling', 'flying'].includes(q.key) ? q.key : 'ore') : q.name || 'button';
       const picture = await keep(shot, box, { group: part(), base, many, anywhere, like: q.like ?? null }, mask);
       if (picture) await answered(q, picture, !had.has(picture));
       return;
@@ -134,7 +134,7 @@ export function guidePage(page, options) {
   }
 
   function ask(q) {
-    phone.pick(q.like === 'box' ? 'Draw a box around it here' : 'Click it here', (shot, box, mask) => picked(q, shot, box, mask), [], { stay: true });
+    phone.pick(q.like === 'box' ? 'Draw a box around it here' : 'Click it here', (shot, box, mask) => picked(q, shot, box, mask), [], { stay: true, cut: q.key === 'flying' });
   }
 
   const nav = (...more) => h('div.row.wrap', null, at > 0 && button('‹ Back', () => go(-1), 'quiet'), ...more);
@@ -220,7 +220,7 @@ export function guidePage(page, options) {
     const bad = results?.find((r) => !r.ok);
     const right = results?.filter((r) => r.ok).length;
     const outcome = (i) => results?.find((r) => r.step === i);
-    const nothing = macro.collect && !macro.collect.still && !macro.collect.falling;
+    const nothing = macro.collect && !macro.collect.still && !macro.collect.falling && !macro.collect.flying;
     return [h('h2', null, nothing ? 'Nothing to collect yet' : 'Done. This is what it does'),
       nothing && h('p.error', null, 'Go back and click at least one thing to collect.'),
       under && h('p', null, `Only inside ${under}.`),
@@ -228,7 +228,7 @@ export function guidePage(page, options) {
         h(`span.number${outcome(i) ? (outcome(i).ok ? '.ok' : '.no') : ''}`, null, i + 1),
         h('div.grow', null, sentence(step), outcome(i) && h(`p.small${outcome(i).ok ? '.soft' : '.error'}`, null, outcome(i).text))))),
       macro.steps?.length === 0 && h('p', null, 'You open it yourself. Macros inside it run while it is open.'),
-      macro.collect && !nothing && h('p', null, 'It keeps tapping these: ', [...list(macro.collect.still), ...list(macro.collect.falling)].map((n) => [pic(n), ' '])),
+      macro.collect && !nothing && h('p', null, 'It keeps tapping these: ', [...list(macro.collect.still), ...list(macro.collect.falling), ...list(macro.collect.flying)].map((n) => [pic(n), ' '])),
       results && macro.collect && h(`p.small${right ? '.soft' : '.error'}`, null, right
         ? `Tried on your recording: on the right screen in ${right} of ${results.length} pictures. Move the slider to see what it would tap.`
         : 'Its screen is in none of the pictures. Go back and pick something else for it.'),

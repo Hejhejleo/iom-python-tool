@@ -53,7 +53,7 @@ Working on the code, or an AI agent? See [AGENTS.md](AGENTS.md).
 2. Press **Connect**. The bot finds the device. If there are several it asks which one, and if there is
    none it says what to check.
 3. Choose what it should do, such as *Claim the freebies*, *Open the event and stay in it* or *Collect
-   ores and falling things*. It asks a few questions, and you click the answers in the game's own
+   ores, falling things and stars*. It asks a few questions, and you click the answers in the game's own
    pictures.
 4. Press **Try it** to see it work once, step by step.
 5. Press **Start**.
@@ -306,9 +306,10 @@ A collector has `collect` instead of `steps`. The window writes most of it, the 
 | Collect | |
 |---|---|
 | `area` | `[left, top, right, bottom]`, each 0 to 1 |
-| `still`, `falling` | the images |
-| `still_threshold`, `falling_threshold` | how alike, 0 to 1 (0.75 and 0.5) |
+| `still`, `falling`, `flying` | the images. Falling things come down, flying ones cross the screen any way, such as stars. Both may spin |
+| `still_threshold`, `falling_threshold`, `flying_threshold` | how alike, 0 to 1 (0.75, 0.5 and 0.5) |
 | `fall_speed` | slowest and fastest, in pixels per second on a 900 wide screen ([70, 230]) |
+| `fly_speed` | the same for flying things, in any direction ([50, 1500]) |
 | `taps_per_look` | ores tapped per screenshot (4) |
 
 ## What keeps it from tapping the wrong thing
